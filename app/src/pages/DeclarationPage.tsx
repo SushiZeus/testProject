@@ -253,7 +253,8 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       updateFileStatus(
         selectedFile.id,
         'WAITING_FOR_FINAL_ASSESSMENT',
-        user.id
+        user.id,
+        { declarationWorkStartedBy: user.id, declarationWorkStartedAt: new Date() }
       );
       
       // Notify declaration manager
@@ -275,7 +276,8 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       updateFileStatus(
         selectedFile.id,
         'WAITING_FOR_FINAL_ASSESSMENT',
-        user.id
+        user.id,
+        { declarationWorkStartedBy: user.id, declarationWorkStartedAt: new Date() }
       );
 
       toast.success('File acknowledged - Status updated to ASSESSMENT');

@@ -1,5 +1,12 @@
 # Project change log
 
+## 2026-11-18 · Payment request follows declaration work owner
+
+- Record the user who acknowledges starting work on a declaration file, and allow that user (Declarant or Declaration Manager) to submit Tax/Wharfage payment requests.
+- Reassigning a file clears the prior work owner; legacy files without an owner retain role-based fallback access. Client-payment acknowledgement stays with the user who submitted the request.
+- Verification: TypeScript project check and local Vite production build passed. Existing Browserslist, mixed-import, and bundle-size warnings remain; no tests run.
+- Runtime: local ERP only; no Netlify deployment.
+
 ## 2026-11-18 · File progress through client invoicing
 
 - Replaced the status-index calculation that returned zero for unlisted workflow states with six ordered milestones: file opened, declaration/commercial processing, operations clearance, delivery started, delivered, and client invoice issued.

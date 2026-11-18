@@ -94,6 +94,7 @@ const loadState = () => {
           createdAt: new Date(f.createdAt),
           updatedAt: new Date(f.updatedAt),
           declarationDoneAt: f.declarationDoneAt ? new Date(f.declarationDoneAt) : undefined,
+          declarationWorkStartedAt: f.declarationWorkStartedAt ? new Date(f.declarationWorkStartedAt) : undefined,
           taxesPaidAt: f.taxesPaidAt ? new Date(f.taxesPaidAt) : undefined,
           swissportPaidAt: f.swissportPaidAt ? new Date(f.swissportPaidAt) : undefined,
           driverAcceptedAt: f.driverAcceptedAt ? new Date(f.driverAcceptedAt) : undefined,
@@ -312,6 +313,8 @@ export const useFileStore = (): FileState => {
         etb: 'ETB',
         wharfageDate: 'Wharfage date',
         declarationDoneAt: 'Declaration completion',
+        declarationWorkStartedBy: 'Declaration work ownership',
+        declarationWorkStartedAt: 'Declaration work acknowledgement',
         taxPaymentConfirmed: 'Tax payment confirmation',
         wharfagePaymentConfirmed: 'Wharfage payment confirmation',
         deliveryOrderDocumentUrl: 'Delivery Order document',
@@ -371,7 +374,7 @@ export const useFileStore = (): FileState => {
         ...state,
         files: state.files.map(f =>
           f.id === fileId
-            ? { ...f, assignedDeclarantId: declarantId, status: 'ASSIGNED_TO_DECLARANT', updatedAt: new Date() }
+            ? { ...f, assignedDeclarantId: declarantId, declarationWorkStartedBy: undefined, declarationWorkStartedAt: undefined, status: 'ASSIGNED_TO_DECLARANT', updatedAt: new Date() }
             : f
         ),
       };

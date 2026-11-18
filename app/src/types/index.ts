@@ -305,6 +305,8 @@ export interface ShipmentFile {
   // Declaration fields
   assignedDeclarantId?: string;
   assignedDeclarant?: User;
+  declarationWorkStartedBy?: string;
+  declarationWorkStartedAt?: Date;
   taxAssessmentUrl?: string;
   taxDocumentUrl?: string; // NEW: Separate tax document upload
   wharfageDocumentUrl?: string; // NEW: Separate wharfage document upload (SEA only)

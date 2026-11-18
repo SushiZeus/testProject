@@ -32,7 +32,18 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const paidKey = isTax ? 'taxPaymentConfirmed' : 'wharfagePaymentConfirmed';
   const paidAtKey = isTax ? 'taxPaymentConfirmedAt' : 'wharfagePaymentConfirmedAt';
   const flow = (file[flowKey] || {}) as DeclarationPaymentFlow;
-  const isRequester = user?.role === 'declarant' && (!file.assignedDeclarantId || file.assignedDeclarantId === user.id);
+  const isWorkOwner = !!user && (
+    file.declarationWorkStartedBy
+      ? file.declarationWorkStartedBy === user.id
+      : user.role === 'declarant'
+        ? !file.assignedDeclarantId || file.assignedDeclarantId === user.id
+        : user.role === 'declaration_manager'
+  );
+  const isPaymentRequestSubmitter = !!user && (
+    flow.requestedBy
+      ? flow.requestedBy === user.id
+      : user.role === 'declarant' || user.role === 'declaration_manager'
+  );
   // Some older/imported files have the contact stored only as an embedded user,
   // while newly assigned files use contactPersonId. If no contact is assigned,
   // match the notification fallback and allow a signed-in contact to respond.
@@ -74,9 +85,13 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   };
 
   const submitRequest = () => {
-    if (!user || !isRequester) return;
-    const nextFlow: DeclarationPaymentFlow = { requestedBy: user.id, requestedAt: new Date(), status: 'PENDING_DECLARATION_MANAGER' };
-    saveFlow(nextFlow, isTax ? 'WAITING_FOR_TAX_PAYMENT' : 'WAITING_FOR_WHARFAGE_PAYMENT');
+    if (!user || !isWorkOwner) return;
+    const requestedAt = new Date();
+    const nextFlow: DeclarationPaymentFlow = { requestedBy: user.id, requestedAt, status: 'PENDING_DECLARATION_MANAGER' };
+    saveFlow(nextFlow, isTax ? 'WAITING_FOR_TAX_PAYMENT' : 'WAITING_FOR_WHARFAGE_PAYMENT', {
+      declarationWorkStartedBy: user.id,
+      declarationWorkStartedAt: file.declarationWorkStartedAt || requestedAt,
+    });
     notifyRole('declaration_manager', `${title} payment approval is requested for file ${file.fileNumber}. Review the attached assessment and approve or reject it.`, 'warning');
     toast.success(`${title} payment request sent to the Declaration Manager`);
   };
@@ -198,7 +213,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       </div>
       <a href={isTax ? file.taxDocumentUrl : file.wharfageDocumentUrl} download className="text-blue-700 underline">View {title.toLowerCase()} assessment</a>
 
-      {(!status || status === 'REJECTED') && isRequester && (
+      {(!status || status === 'REJECTED') && isWorkOwner && (
         <Button size="sm" onClick={submitRequest}><Send className="mr-2 h-4 w-4" />Submit for approval</Button>
       )}
       {status === 'PENDING_DECLARATION_MANAGER' && user?.role === 'declaration_manager' && (
@@ -211,7 +226,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         <div className="space-y-2"><Label>Upload client payment proof</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" disabled={!proofFile} onClick={submitClientProof}><Send className="mr-2 h-4 w-4" />Share proof</Button></div>
       )}
       {flow.clientPaymentProofUrl && <a href={flow.clientPaymentProofUrl} download className="text-blue-700 underline">View client payment proof</a>}
-      {status === 'CLIENT_PROOF_SUBMITTED' && isRequester && <Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button>}
+      {status === 'CLIENT_PROOF_SUBMITTED' && isPaymentRequestSubmitter && <Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button>}
       {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && (
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true, 'coo')}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false, 'coo')}>Reject</Button></div></div>
       )}
@@ -224,7 +239,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         status === 'PENDING_DECLARATION_MANAGER' && user?.role === 'declaration_manager' ||
         status === 'PENDING_CONTACT_PERSON' && isContact ||
         status === 'CLIENT_PAYMENT_PENDING' && isContact ||
-        status === 'CLIENT_PROOF_SUBMITTED' && isRequester ||
+        status === 'CLIENT_PROOF_SUBMITTED' && isPaymentRequestSubmitter ||
         status === 'OFFICE_PENDING_COO' && user?.role === 'coo' ||
         status === 'OFFICE_PENDING_FINANCE' && user?.role === 'finance_manager' ||
         status === 'OFFICE_READY_FOR_CASHIER' && user?.role === 'cashier'
