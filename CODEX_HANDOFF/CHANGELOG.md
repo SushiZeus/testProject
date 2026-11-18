@@ -1,5 +1,12 @@
 # Project change log
 
+## 2026-11-18 · Shipment status, assignment, and assessment visibility
+
+- Show the shipment's current status alongside active parallel payment, permit, port/Swissport, and Delivery Order statuses in the Declaration file table, while keeping Swissport and Delivery Order statuses hidden from Permits Clerks.
+- Show the Declaration work owner in “Assigned To” after a user acknowledges the file, including a Declaration Manager who takes ownership, and show each uploaded tax assessment/document from its corresponding file row. The Assessment tab now includes files with uploaded assessment documents.
+- Verification: TypeScript project check and Vite production build passed. Existing stale Browserslist, mixed-import, and large-bundle warnings remain; no test suite run.
+- Runtime: local ERP only; no Netlify deployment.
+
 ## 2026-11-18 · Payment request follows declaration work owner
 
 - Record the user who acknowledges starting work on a declaration file, and allow that user (Declarant or Declaration Manager) to submit Tax/Wharfage payment requests.

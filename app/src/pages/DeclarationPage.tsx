@@ -38,14 +38,14 @@ import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { usePettyCashStore } from '@/store/pettyCashStore';
-import type { ShipmentFile, ShipmentPermitKind, ShipmentPermitRequirement, User } from '@/types';
+import type { FileStatus, ShipmentFile, ShipmentPermitKind, ShipmentPermitRequirement, User } from '@/types';
 import { useDocumentStore } from '@/store/documentStore';
 import type { AppRoute } from '@/App';
-import { mockUsers, getDeclarantWorkload } from '@/data/mockData';
+import { mockUsers, getDeclarantWorkload, getUserById } from '@/data/mockData';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
 
 interface WorkloadCardProps {
@@ -188,7 +188,9 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       file.status === 'WAITING_FOR_FINAL_ASSESSMENT' ||
       file.status === 'WAITING_FOR_TAX_PAYMENT'
     );
-    if (activeTab === 'assessment') return matchesSearch && file.status === 'WAITING_FOR_FINAL_ASSESSMENT';
+    if (activeTab === 'assessment') return matchesSearch && (
+      file.status === 'WAITING_FOR_FINAL_ASSESSMENT' || !!file.taxAssessmentUrl || !!file.taxDocumentUrl
+    );
     if (activeTab === 'myfiles') {
       // Declarants can see their own files
       if (user?.role === 'declarant') {
@@ -768,6 +770,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                       <th className="text-left py-3 px-4 font-medium text-gray-500">File Number</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Client</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Status</th>
+                      <th className="text-left py-3 px-4 font-medium text-gray-500">Assessment</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Assigned To</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Actions</th>
                     </tr>
@@ -775,7 +778,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                   <tbody>
                     {filteredFiles.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="py-8 text-center text-gray-500">
+                        <td colSpan={6} className="py-8 text-center text-gray-500">
                           <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
                           <p>No files found</p>
                         </td>
@@ -793,13 +796,35 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                             <p className="font-medium">{file.client?.name}</p>
                           </td>
                           <td className="py-4 px-4">
-                            <Badge variant="secondary" className={cn('text-xs', statusColors[getShipmentDisplayStatus(file)])}>
-                              {getShipmentDisplayStatus(file).replace(/_/g, ' ')}
-                            </Badge>
+                            <div className="flex max-w-[360px] flex-wrap gap-1">
+                              {getShipmentDisplayStatuses(file)
+                                .filter((status) => !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status)))
+                                .map((status) => (
+                                  <Badge key={status} variant="secondary" className={cn('text-xs', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))}>
+                                    {status.replace(/_/g, ' ')}
+                                  </Badge>
+                                ))}
+                            </div>
                           </td>
                           <td className="py-4 px-4">
-                            {file.assignedDeclarant ? (
-                              <span className="text-sm">{file.assignedDeclarant.name}</span>
+                            {(file.taxAssessmentUrl || file.taxDocumentUrl) ? (
+                              <a
+                                href={file.taxAssessmentUrl || file.taxDocumentUrl}
+                                download={`${file.fileNumber}-tax-assessment`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-sm font-medium text-blue-700 underline"
+                              >
+                                View tax assessment
+                              </a>
+                            ) : <span className="text-sm text-gray-400">Not uploaded</span>}
+                          </td>
+                          <td className="py-4 px-4">
+                            {file.declarationWorkStartedBy || file.assignedDeclarant ? (
+                              <div>
+                                <span className="text-sm">{getUserById(file.declarationWorkStartedBy || file.assignedDeclarantId || '')?.name || file.assignedDeclarant?.name || 'Assigned'}</span>
+                                {file.declarationWorkStartedBy && <span className="mt-0.5 block text-xs text-slate-500">Work acknowledged</span>}
+                              </div>
                             ) : (
                               <span className="text-sm text-gray-400">Not assigned</span>
                             )}
