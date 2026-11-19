@@ -20,8 +20,6 @@ import { LeaveHistoryPage } from '@/pages/LeaveHistoryPage';
 import { LeaveManagementPage } from '@/pages/LeaveManagementPage';
 import { UserManagementPage } from '@/pages/UserManagementPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
-import { PayrollPage } from '@/pages/PayrollPage';
-import { PayrollRunDetailPage } from '@/pages/PayrollRunDetailPage';
 import { AssetRegisterPage } from '@/pages/FixedAssets/AssetRegisterPage';
 import { AssetDetailPage } from '@/pages/FixedAssets/AssetDetailPage';
 import { MaintenancePage } from '@/pages/FixedAssets/MaintenancePage';
@@ -43,6 +41,7 @@ import { LoansPage } from '@/pages/LoansPage';
 import { LoanDetailPage } from '@/pages/LoanDetailPage';
 import { useAuthStore } from '@/store/authStore';
 import { initializeSampleData } from '@/utils/initializeSampleData';
+import type { UserRole } from '@/types';
 
 export type AppRoute = 
   | 'login'
@@ -102,8 +101,30 @@ export type AppRoute =
   | 'loans'
   | 'loans/:id';
 
+const hrAndAdministratorRoles: UserRole[] = ['hr_manager', 'administrator'];
+
+function canAccessRoute(route: AppRoute, role: UserRole): boolean {
+  if (route === 'payroll' || route.startsWith('payroll/')) {
+    return false;
+  }
+
+  if (route === 'files/open') {
+    return role === 'documentation_officer' || role === 'administrator';
+  }
+
+  const hrOnlyRoute =
+    route === 'drivers' ||
+    route === 'drivers-management' ||
+    route.startsWith('leave-management') ||
+    route.startsWith('recruitment') ||
+    route.startsWith('training') ||
+    route.startsWith('performance');
+
+  return !hrOnlyRoute || hrAndAdministratorRoles.includes(role);
+}
+
 function App() {
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated, user } = useAuthStore();
   const [currentRoute, setCurrentRoute] = useState<AppRoute>('dashboard');
   const [routeParams, setRouteParams] = useState<Record<string, string>>({});
 
@@ -129,6 +150,24 @@ function App() {
   }
 
   const renderContent = () => {
+    if (!user || !canAccessRoute(currentRoute, user.role)) {
+      return (
+        <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-amber-200 bg-white p-6 shadow-sm">
+          <h1 className="text-xl font-semibold text-slate-900">Access restricted</h1>
+          <p className="mt-2 text-sm text-slate-600">
+            Your account does not have access to this module. Return to the dashboard to continue.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('dashboard')}
+            className="mt-4 rounded-md bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700"
+          >
+            Return to Dashboard
+          </button>
+        </div>
+      );
+    }
+
     switch (currentRoute) {
       case 'dashboard':
         return <DashboardPage navigate={navigate} />;
@@ -166,10 +205,6 @@ function App() {
         return <DriversPage navigate={navigate} />;
       case 'drivers-management':
         return <DriverManagementPage navigate={navigate} />;
-      case 'payroll':
-        return <PayrollPage navigate={navigate} />;
-      case 'payroll/:id':
-        return <PayrollRunDetailPage navigate={navigate} runId={routeParams.id} />;
       case 'assets':
       case 'assets/new':
         return <AssetRegisterPage navigate={navigate} />;

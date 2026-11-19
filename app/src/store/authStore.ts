@@ -263,12 +263,8 @@ export const useAuthStore = (): AuthState => {
 
     canViewDriversModule: () => {
       if (!state.user) return false;
-      // HR Manager, Administrator, and Executives can view drivers module
-      return state.user.role === 'hr_manager' || 
-             state.user.role === 'administrator' ||
-             state.user.role === 'coo' ||
-             state.user.role === 'managing_director' ||
-             state.user.role === 'commercial_manager';
+      // Driver assignment and management are restricted to HR and administrators.
+      return state.user.role === 'hr_manager' || state.user.role === 'administrator';
     },
   };
 };

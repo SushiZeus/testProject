@@ -1,5 +1,14 @@
 # Project change log
 
+## 2026-11-19 · Restrict HR and file-opening modules
+
+- Removed Payroll navigation and blocked its routes for every role.
+- Restricted driver pages, Leave Management (including history), Recruitment, Training, and Performance to HR Manager and Administrator.
+- Restricted File Opening to Documentation Officer and Administrator; hid the Documents-page shortcut from other roles.
+- Routed all delivery driver assignment requests to HR so big-truck requests no longer point to a restricted Transport Manager page.
+- Verification: TypeScript project check and Vite production build passed. Existing outdated Browserslist, mixed-import, and large-bundle warnings remain.
+- Local app only; no Netlify deployment.
+
 ## 2026-11-19 · Show operations handoff and simplify dashboard
 
 - Added a `MOVED TO OPERATIONS` milestone to shipment status displays after declaration completion while preserving active statuses such as `WAITING FOR PERMITS`.

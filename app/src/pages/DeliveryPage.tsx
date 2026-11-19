@@ -85,9 +85,8 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
 
     // Determine who receives the request based on truck size
     const hrManagerId = '9'; // HR Manager for small trucks
-    const transportManagerId = '8'; // Transport Manager for big trucks
-    const recipientId = size === 'SMALL' ? hrManagerId : transportManagerId;
-    const recipientRole = size === 'SMALL' ? 'HR Manager' : 'Transport Manager';
+    const recipientId = hrManagerId;
+    const recipientRole = 'HR Manager';
 
     // Store the driver request with truck size info on the file
     updateFileStatus(
@@ -109,7 +108,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
       message: `File ${selectedFile.fileNumber} requires a ${size.toLowerCase()} truck. Please assign a driver.`,
       type: 'info',
       fileId: selectedFile.id,
-      link: size === 'SMALL' ? '/drivers-management' : '/drivers',
+      link: '/drivers',
     });
 
     toast.success(`Driver request sent to ${recipientRole} for ${size.toLowerCase()} truck assignment`);

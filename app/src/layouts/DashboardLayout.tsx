@@ -71,7 +71,7 @@ const navItems: NavItem[] = [
     label: 'File Opening',
     icon: FilePlus,
     href: 'files/open',
-    roles: ['documentation_officer', 'coo', 'managing_director', 'administrator']
+    roles: ['documentation_officer', 'administrator']
   },
   {
     label: 'Declaration',
@@ -104,12 +104,6 @@ const navItems: NavItem[] = [
     roles: ['accounts_clerk', 'cashier', 'finance_manager', 'commercial_manager', 'coo', 'managing_director', 'administrator'],
   },
   {
-    label: 'Payroll',
-    icon: Banknote,
-    href: 'payroll',
-    roles: ['hr_manager', 'finance_manager', 'managing_director', 'coo', 'administrator']
-  },
-  {
     label: 'Fixed Assets',
     icon: Package,
     roles: ['hr_manager', 'finance_manager', 'administrator', 'commercial_manager', 'coo', 'managing_director'],
@@ -138,19 +132,19 @@ const navItems: NavItem[] = [
     label: 'Recruitment',
     icon: Briefcase,
     href: 'recruitment',
-    roles: ['hr_manager', 'administrator', 'coo', 'managing_director']
+    roles: ['hr_manager', 'administrator']
   },
   {
     label: 'Training',
     icon: BookOpen,
     href: 'training',
-    roles: ['hr_manager', 'administrator', 'coo', 'managing_director']
+    roles: ['hr_manager', 'administrator']
   },
   {
     label: 'Performance',
     icon: TrendingUp,
     href: 'performance',
-    roles: ['hr_manager', 'administrator', 'coo', 'managing_director']
+    roles: ['hr_manager', 'administrator']
   },
   {
     label: 'Outsourcing',
@@ -162,7 +156,7 @@ const navItems: NavItem[] = [
     label: 'Leave Management',
     icon: Users,
     href: 'leave-management',
-    roles: ['*']
+    roles: ['hr_manager', 'administrator']
   },
   {
     label: 'User Management',
@@ -192,13 +186,13 @@ const navItems: NavItem[] = [
     label: 'Drivers',
     icon: Users,
     href: 'drivers',
-    roles: ['hr_manager', 'coo', 'managing_director', 'administrator']
+    roles: ['hr_manager', 'administrator']
   },
   {
     label: 'Driver Management',
     icon: Truck,
     href: 'drivers-management',
-    roles: ['transport_manager', 'delivery_clerk', 'administrator']
+    roles: ['hr_manager', 'administrator']
   },
 ];
 
@@ -249,7 +243,6 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       'shipping-line': ['/shipping-line'],
       'petty-cash': ['/petty-cash'],
       'accounts': ['/accounts'],
-      'payroll': ['/payroll'],
       'loans': ['/loans'],
       'leave-management': ['/leave-management'],
       'user-management': ['/user-management'],

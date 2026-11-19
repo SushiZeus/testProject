@@ -161,13 +161,15 @@ export function DocumentsPage({ navigate }: DocumentsPageProps) {
             Manage and search all your documents in one place
           </p>
         </div>
-        <Button 
-          onClick={() => navigate('files/open')} 
-          className="flex items-center gap-2"
-        >
-          <Upload className="w-4 h-4" />
-          Upload Document
-        </Button>
+        {['documentation_officer', 'administrator'].includes(user.role) && (
+          <Button
+            onClick={() => navigate('files/open')}
+            className="flex items-center gap-2"
+          >
+            <Upload className="w-4 h-4" />
+            Upload Document
+          </Button>
+        )}
       </div>
 
       {/* Statistics Cards */}
