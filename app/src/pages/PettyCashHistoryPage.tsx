@@ -25,6 +25,7 @@ import type { PettyCashRequest, PettyCashStatus } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { useFileStore } from '@/store/fileStore';
 
 interface PettyCashHistoryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -33,6 +34,7 @@ interface PettyCashHistoryPageProps {
 export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
   const { user } = useAuthStore();
   const { getRequestsByRequester } = usePettyCashStore();
+  const { files } = useFileStore();
 
   const [selectedRequest, setSelectedRequest] = useState<PettyCashRequest | null>(null);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
@@ -307,8 +309,8 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                         </p>
                       </td>
                       <td className="py-4 px-4">
-                        {request.file ? (
-                          <ShipmentFileLink fileId={request.file.id} fileNumber={request.file.fileNumber} navigate={navigate} className="text-sm" />
+                        {request.fileId || request.file ? (
+                          <ShipmentFileLink fileId={request.fileId || request.file!.id} fileNumber={request.file?.fileNumber || files.find((file) => file.id === request.fileId)?.fileNumber || 'Open file'} navigate={navigate} className="text-sm" />
                         ) : (
                           <p className="text-sm text-gray-500">General Request</p>
                         )}
@@ -372,10 +374,10 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                 <p className="text-sm mt-1 p-3 bg-gray-50 rounded border">{selectedRequest.description}</p>
               </div>
 
-              {selectedRequest.file && (
+              {(selectedRequest.fileId || selectedRequest.file) && (
                 <div>
                   <Label className="text-gray-500">Related File</Label>
-                  <ShipmentFileLink fileId={selectedRequest.file.id} fileNumber={selectedRequest.file.fileNumber} navigate={navigate} className="font-mono" />
+                  <ShipmentFileLink fileId={selectedRequest.fileId || selectedRequest.file!.id} fileNumber={selectedRequest.file?.fileNumber || files.find((file) => file.id === selectedRequest.fileId)?.fileNumber || 'Open file'} navigate={navigate} className="font-mono" />
                 </div>
               )}
 
