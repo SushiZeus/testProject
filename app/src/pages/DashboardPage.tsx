@@ -896,10 +896,21 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     .slice(0, 5);
   const hiddenForPermitsClerk = (status: string) => user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status);
   const filesByDisplayStatus = new Map<string, ShipmentFile[]>();
-  files.forEach((file) => getShipmentDisplayStatuses(file).forEach((status) => {
-    if (hiddenForPermitsClerk(status)) return;
-    filesByDisplayStatus.set(status, [...(filesByDisplayStatus.get(status) || []), file]);
-  }));
+  files.forEach((file) => {
+    let hasPendingPermitWork = false;
+    getShipmentDisplayStatuses(file).forEach((status) => {
+      if (status === 'WAITING_FOR_PERMITS' || status === 'WAITING_FOR_PERMIT_PAYMENTS') {
+        hasPendingPermitWork = true;
+        return;
+      }
+      if (hiddenForPermitsClerk(status)) return;
+      filesByDisplayStatus.set(status, [...(filesByDisplayStatus.get(status) || []), file]);
+    });
+    if (hasPendingPermitWork) {
+      const combinedStatus = 'WAITING_FOR_PERMITS_AND_PAYMENTS';
+      filesByDisplayStatus.set(combinedStatus, [...(filesByDisplayStatus.get(combinedStatus) || []), file]);
+    }
+  });
   const statusOverview = [...filesByDisplayStatus.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   const recentMovements = activityLogs
     .filter((log) => log.action !== 'COMMENT_ADDED' && !(hiddenForPermitsClerk(log.description) || hiddenForPermitsClerk(log.newStatus || '')))
