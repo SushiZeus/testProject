@@ -70,20 +70,21 @@ function WorkloadCard({ clerk, workload, onAssign }: WorkloadCardProps) {
   return (
     <Card className="hover:shadow-md transition-shadow">
       <CardContent className="p-4">
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center">
+        <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100">
               <span className="text-lg font-bold text-blue-600">
                 {clerk.name.split(' ').map(n => n[0]).join('')}
               </span>
             </div>
-            <div>
-              <p className="font-semibold">{clerk.name}</p>
-              <p className="text-sm text-gray-500">{clerk.email}</p>
+            <div className="min-w-0 flex-1">
+              <p className="break-words font-semibold">{clerk.name}</p>
+              <p className="break-all text-sm text-gray-500">{clerk.email}</p>
             </div>
           </div>
           <Badge
             className={cn(
+              'shrink-0',
               utilization > 80 ? 'bg-red-100 text-red-700' :
               utilization > 50 ? 'bg-amber-100 text-amber-700' :
               'bg-green-100 text-green-700'

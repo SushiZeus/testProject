@@ -152,7 +152,32 @@ html,
 body,
 #root {
   width: 100%;
+  min-width: 0;
   min-height: 100%;
+}
+
+/* Keep nested dashboard grids from inheriting the intrinsic width of long
+   emails, file numbers, or other unbroken content. */
+.grid > *,
+[data-slot="card"],
+[data-slot="card-header"],
+[data-slot="card-content"],
+[data-slot="card-footer"],
+[data-slot="tabs-content"] {
+  min-width: 0;
+}
+
+/* Let long identifiers wrap on small screens while preserving table scrolling. */
+@media (max-width: 640px) {
+  [data-slot="card-title"],
+  [data-slot="card-description"] {
+    overflow-wrap: anywhere;
+  }
+
+  button,
+  [role="button"] {
+    max-width: 100%;
+  }
 }
 
 .overflow-x-auto {

@@ -59,17 +59,17 @@ function DriverCard({ driver, workload, status, onAssign }: DriverCardProps) {
   return (
     <Card className="hover:shadow-md transition-shadow">
       <CardContent className="p-4">
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-14 h-14 bg-blue-100 rounded-full flex items-center justify-center">
+        <div className="mb-4 flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-blue-100">
               <Truck className="w-7 h-7 text-blue-600" />
             </div>
-            <div>
-              <p className="font-semibold text-lg">{driver.name}</p>
-              <p className="text-sm text-gray-500">{driver.phone}</p>
+            <div className="min-w-0 flex-1">
+              <p className="break-words text-lg font-semibold">{driver.name}</p>
+              <p className="break-words text-sm text-gray-500">{driver.phone}</p>
             </div>
           </div>
-          <Badge className={cn(statusColors[status])}>
+          <Badge className={cn('shrink-0', statusColors[status])}>
             {status.replace('_', ' ')}
           </Badge>
         </div>
