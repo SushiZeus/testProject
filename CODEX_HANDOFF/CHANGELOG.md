@@ -1,5 +1,12 @@
 # Project change log
 
+## 2026-11-19 · Approval documents and pending actors
+
+- Restyled assessment, invoice, and client payment proof links as clearly separated, labeled document buttons in the Tax/Wharfage and shipment charge approval panels.
+- Updated approval badges and request summaries to name the pending approver or actor, including Declaration Manager, shipment-specific contact, Operations Manager, COO, Finance Manager, Cashier, and declaration clerk proof acknowledgement. File Details now lists pending actions for all active payment requests and avoids generic or stale next-step text.
+- Verification: TypeScript project check and Vite production build passed. Local File Details view confirmed the distinct Tax assessment/proof links and accurate pending clerk acknowledgement message. Existing stale Browserslist, mixed-import, and large-bundle warnings remain; no test suite run.
+- Runtime: local ERP only; no Netlify deployment.
+
 ## 2026-11-19 · Shipment number opens full file details
 
 - Made the shipment file number in the Declaration file table a keyboard-accessible button that opens the same full File Details page used by Dashboard file tiles.

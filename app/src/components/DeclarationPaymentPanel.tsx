@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle, Send } from 'lucide-react';
+import { CheckCircle, FileText, Receipt, Send } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -194,15 +194,24 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   if (!file.wharfageDocumentUrl && !isTax) return null;
 
   const statusLabel: Record<string, string> = {
-    PENDING_DECLARATION_MANAGER: 'Waiting for Declaration Manager',
-    PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Waiting for Documentation Officer' : 'Waiting for Assigned Declarant',
-    CLIENT_PAYMENT_PENDING: 'Waiting for Client Payment',
-    CLIENT_PROOF_SUBMITTED: 'Proof Submitted · Awaiting Clerk Acknowledgement',
-    OFFICE_PENDING_COO: 'Waiting for COO',
-    OFFICE_PENDING_FINANCE: 'Waiting for Finance Manager',
-    OFFICE_READY_FOR_CASHIER: 'Ready for Cashier',
+    PENDING_DECLARATION_MANAGER: 'Pending · Declaration Manager',
+    PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Pending · Documentation Officer' : 'Pending · Assigned Declarant',
+    CLIENT_PAYMENT_PENDING: 'Awaiting Client Payment',
+    CLIENT_PROOF_SUBMITTED: 'Pending · Clerk Acknowledgement',
+    OFFICE_PENDING_COO: 'Pending · COO',
+    OFFICE_PENDING_FINANCE: 'Pending · Finance Manager',
+    OFFICE_READY_FOR_CASHIER: 'Pending · Cashier',
     PAID: 'Paid',
     REJECTED: 'Rejected · Clerk May Resubmit',
+  };
+  const pendingActionLabel: Record<string, string> = {
+    PENDING_DECLARATION_MANAGER: 'Next approver: Declaration Manager',
+    PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Next approver: Documentation Officer' : 'Next approver: Assigned Declarant',
+    CLIENT_PAYMENT_PENDING: 'Next action: Client payment and proof submission',
+    CLIENT_PROOF_SUBMITTED: 'Next action: Declaration clerk acknowledges the proof',
+    OFFICE_PENDING_COO: 'Next approver: COO',
+    OFFICE_PENDING_FINANCE: 'Next approver: Finance Manager',
+    OFFICE_READY_FOR_CASHIER: 'Next approver: Cashier',
   };
 
   return (
@@ -211,7 +220,31 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         <div className="font-medium">{title} payment approval · {file.fileNumber}</div>
         {status && <Badge variant="secondary">{statusLabel[status] || status}</Badge>}
       </div>
-      <a href={isTax ? file.taxDocumentUrl : file.wharfageDocumentUrl} download className="text-blue-700 underline">View {title.toLowerCase()} assessment</a>
+      <div className="flex flex-wrap gap-3 rounded-md border border-slate-200 bg-slate-50 p-3" aria-label="Payment documents">
+        <a
+          href={isTax ? (file.taxAssessmentUrl || file.taxDocumentUrl) : file.wharfageDocumentUrl}
+          download={`${file.fileNumber}-${kind.toLowerCase()}-assessment`}
+          className="inline-flex min-h-10 items-center gap-2 rounded-md border border-blue-200 bg-white px-3 py-2 font-medium text-blue-800 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          <FileText className="h-4 w-4 shrink-0" />
+          View {title.toLowerCase()} assessment
+        </a>
+        {flow.clientPaymentProofUrl && (
+          <a
+            href={flow.clientPaymentProofUrl}
+            download={`${file.fileNumber}-${kind.toLowerCase()}-payment-proof`}
+            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-emerald-200 bg-white px-3 py-2 font-medium text-emerald-800 shadow-sm transition-colors hover:border-emerald-300 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          >
+            <Receipt className="h-4 w-4 shrink-0" />
+            View client payment proof
+          </a>
+        )}
+      </div>
+      {status && pendingActionLabel[status] && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900" role="status">
+          <span className="font-semibold">{pendingActionLabel[status]}</span>
+        </div>
+      )}
 
       {(!status || status === 'REJECTED') && isWorkOwner && (
         <Button size="sm" onClick={submitRequest}><Send className="mr-2 h-4 w-4" />Submit for approval</Button>
@@ -225,7 +258,6 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       {status === 'CLIENT_PAYMENT_PENDING' && isContact && (
         <div className="space-y-2"><Label>Upload client payment proof</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" disabled={!proofFile} onClick={submitClientProof}><Send className="mr-2 h-4 w-4" />Share proof</Button></div>
       )}
-      {flow.clientPaymentProofUrl && <a href={flow.clientPaymentProofUrl} download className="text-blue-700 underline">View client payment proof</a>}
       {status === 'CLIENT_PROOF_SUBMITTED' && isPaymentRequestSubmitter && <Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button>}
       {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && (
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true, 'coo')}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false, 'coo')}>Reject</Button></div></div>
@@ -235,15 +267,6 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       )}
       {status === 'OFFICE_READY_FOR_CASHIER' && user?.role === 'cashier' && <Button size="sm" onClick={() => markPaid('cashier')}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment</Button>}
       {status === 'PAID' && <p className="text-green-700">{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'} confirmed.</p>}
-      {status && status !== 'PAID' && status !== 'REJECTED' && !(
-        status === 'PENDING_DECLARATION_MANAGER' && user?.role === 'declaration_manager' ||
-        status === 'PENDING_CONTACT_PERSON' && isContact ||
-        status === 'CLIENT_PAYMENT_PENDING' && isContact ||
-        status === 'CLIENT_PROOF_SUBMITTED' && isPaymentRequestSubmitter ||
-        status === 'OFFICE_PENDING_COO' && user?.role === 'coo' ||
-        status === 'OFFICE_PENDING_FINANCE' && user?.role === 'finance_manager' ||
-        status === 'OFFICE_READY_FOR_CASHIER' && user?.role === 'cashier'
-      ) && <p className="text-slate-600">Action is pending with the next approver.</p>}
     </section>
   );
 }

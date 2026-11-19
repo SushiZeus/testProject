@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle, Wallet } from 'lucide-react';
+import { CheckCircle, FileText, Receipt, Wallet } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -43,21 +43,36 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
   const canCashier = user?.role === 'cashier';
   const label = flow.status === 'PAID' || file[config.paidKey]
     ? 'PAID'
+    : flow.status === 'OFFICE_PENDING_OPERATIONS'
+      ? 'PENDING · OPERATIONS MANAGER'
+      : flow.status === 'OFFICE_PENDING_COO'
+        ? 'PENDING · COO'
+        : flow.status === 'OFFICE_PENDING_FINANCE'
+          ? 'PENDING · FINANCE MANAGER'
+          : flow.status === 'OFFICE_ON_QUEUE'
+            ? 'ON FINANCE QUEUE · FINANCE MANAGER'
+            : flow.status === 'OFFICE_READY_FOR_CASHIER'
+              ? 'PENDING · CASHIER'
+              : flow.status === 'CLIENT_PAYMENT_PENDING'
+                ? 'PENDING · CLIENT PAYMENT'
+                : flow.status === 'REJECTED'
+                  ? 'REQUEST REJECTED'
+                  : 'PAYER NOT SELECTED';
+  const pendingAction = flow.status === 'OFFICE_PENDING_OPERATIONS'
+    ? 'Next approver: Operations Manager'
     : flow.status === 'OFFICE_PENDING_COO'
-      ? 'WAITING FOR COO APPROVAL'
+      ? 'Next approver: COO'
       : flow.status === 'OFFICE_PENDING_FINANCE'
-        ? 'WAITING FOR FINANCE PRIORITY'
+        ? 'Next approver: Finance Manager'
         : flow.status === 'OFFICE_ON_QUEUE'
-          ? 'ON FINANCE QUEUE'
+          ? 'Pending action: Finance Manager payment prioritization'
           : flow.status === 'OFFICE_READY_FOR_CASHIER'
-            ? 'READY FOR CASHIER PAYMENT'
-        : flow.status === 'OFFICE_PENDING_OPERATIONS'
-          ? 'WAITING FOR OPERATIONS MANAGER'
-          : flow.status === 'CLIENT_PAYMENT_PENDING'
-            ? 'WAITING FOR CLIENT PAYMENT'
-            : flow.status === 'REJECTED'
-              ? 'REQUEST REJECTED'
-              : 'PAYER NOT SELECTED';
+            ? 'Next approver: Cashier'
+            : flow.status === 'CLIENT_PAYMENT_PENDING'
+              ? 'Next action: Contact Person confirms payment and shares proof'
+              : !flow.payer
+                ? 'Next action: File Contact Person selects who will pay'
+                : '';
 
   const save = (nextFlow: ShipmentChargePaymentFlow, paid = false) => {
     if (!user) return;
@@ -145,7 +160,31 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
         <div className="font-medium">{config.title}{amount != null ? ` · ${currency} ${amount.toLocaleString()}` : ''}</div>
         <Badge variant="secondary">{label}</Badge>
       </div>
-      <a href={invoiceUrl} download className="text-blue-700 underline">Download charge invoice</a>
+      <div className="flex flex-wrap gap-3 rounded-md border border-slate-200 bg-white p-3" aria-label="Charge documents">
+        <a
+          href={invoiceUrl}
+          download={`${file.fileNumber}-${chargeType.toLowerCase()}-invoice`}
+          className="inline-flex min-h-10 items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 font-medium text-blue-800 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+        >
+          <FileText className="h-4 w-4 shrink-0" />
+          View charge invoice
+        </a>
+        {flow.clientPaymentProofUrl && (
+          <a
+            href={flow.clientPaymentProofUrl}
+            download={`${file.fileNumber}-${chargeType.toLowerCase()}-payment-proof`}
+            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 font-medium text-emerald-800 shadow-sm transition-colors hover:border-emerald-300 hover:bg-emerald-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+          >
+            <Receipt className="h-4 w-4 shrink-0" />
+            View client payment proof
+          </a>
+        )}
+      </div>
+      {pendingAction && (
+        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900" role="status">
+          <span className="font-semibold">{pendingAction}</span>
+        </div>
+      )}
 
       {(!flow.payer || flow.status === 'REJECTED') && isContactPerson && (
         <fieldset className="space-y-2">
@@ -166,7 +205,6 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
           <Button size="sm" onClick={confirmClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{chargeType === 'PORT' ? 'PORT CHARGES PAID' : chargeType === 'SWISSPORT' ? 'SWISSPORT PAID' : 'DELIVERY ORDER PAID'}</Button>
         </div>
       )}
-      {flow.clientPaymentProofUrl && <a href={flow.clientPaymentProofUrl} download className="text-blue-700 underline">Download client payment proof</a>}
 
       {flow.payer === 'OFFICE' && flow.status === 'OFFICE_PENDING_OPERATIONS' && canOperations && (
         <div className="space-y-2"><Label>Operations Manager description</Label><Textarea value={operationsComment} onChange={(event) => setOperationsComment(event.target.value)} placeholder="Describe the approval or rejection" /><div className="flex gap-2"><Button size="sm" onClick={() => managerDecision(true, 'operations')}>Approve</Button><Button size="sm" variant="destructive" onClick={() => managerDecision(false, 'operations')}>Reject</Button></div></div>

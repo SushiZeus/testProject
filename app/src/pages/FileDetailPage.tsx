@@ -46,7 +46,7 @@ import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
+import { getShipmentDisplayStatuses, getShipmentPendingActions } from '@/utils/shipmentStatus';
 import { getFileProgress } from '@/utils/fileProgress';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
@@ -236,6 +236,9 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
 
   const shipmentStatuses = getShipmentDisplayStatuses(file).filter((status) =>
     !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status))
+  );
+  const shipmentPendingActions = getShipmentPendingActions(file).filter((action) =>
+    !(user?.role === 'permits_clerk' && /Swissport|Delivery Order/i.test(action))
   );
   const fileProgress = getFileProgress(file);
 
@@ -836,21 +839,11 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
 
               <div className="space-y-2">
                 <p className="text-sm font-medium text-gray-500">Next Steps</p>
-                {file.status === 'WAITING_FOR_DECLARATION' && (
-                  <p className="text-sm">Waiting for declaration manager to assign a declarant.</p>
-                )}
-                {file.status === 'ASSIGNED_TO_DECLARANT' && (
-                  <p className="text-sm">Declarant is processing the declaration.</p>
-                )}
-                {file.status === 'WAITING_FOR_TAX_PAYMENT' && (
-                  <p className="text-sm">Waiting for client to pay taxes.</p>
-                )}
-                {file.status === 'READY_FOR_OPERATIONS' && (
-                  <p className="text-sm">Ready for operations manager to assign a clerk.</p>
-                )}
-                {file.status === 'SWISSPORT_CHARGES_PAID' && (
-                  <p className="text-sm">Ready for delivery arrangements.</p>
-                )}
+                {shipmentPendingActions.length > 0 ? (
+                  <ul className="space-y-1.5 text-sm text-slate-700">
+                    {shipmentPendingActions.map((action) => <li key={action}>{action}</li>)}
+                  </ul>
+                ) : <p className="text-sm text-slate-500">No pending approval or payment action.</p>}
               </div>
             </CardContent>
           </Card>

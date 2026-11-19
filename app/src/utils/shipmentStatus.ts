@@ -20,6 +20,10 @@ type ShipmentStatusFields = Pick<
   | 'deliveryOrderDocumentUrl'
   | 'doPaymentRequestInvoiceUrl'
   | 'doPaymentRequestStatus'
+  | 'portChargesPayment'
+  | 'swissportChargesPayment'
+  | 'deliveryOrderChargesPayment'
+  | 'deliveryOrderApplicationPayment'
 >;
 
 /** Returns the highest-priority outstanding clearance milestone for display. */
@@ -38,12 +42,38 @@ export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus
 /** Returns the current file status plus any parallel milestones still in progress. */
 export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[] {
   const statuses = new Set<string>([file.status]);
+  const declarationPaymentStage = (status?: string) => {
+    if (!status || status === 'PAID') return undefined;
+    if (status === 'PENDING_DECLARATION_MANAGER') return 'PENDING DECLARATION MANAGER';
+    if (status === 'PENDING_CONTACT_PERSON') return file.transportMode === 'AIR' ? 'PENDING DOCUMENTATION OFFICER' : 'PENDING ASSIGNED DECLARANT';
+    if (status === 'CLIENT_PAYMENT_PENDING') return 'WAITING FOR CLIENT PAYMENT';
+    if (status === 'CLIENT_PROOF_SUBMITTED') return 'PENDING CLERK ACKNOWLEDGEMENT';
+    if (status === 'OFFICE_PENDING_COO') return 'PENDING COO';
+    if (status === 'OFFICE_PENDING_FINANCE') return 'PENDING FINANCE MANAGER';
+    if (status === 'OFFICE_READY_FOR_CASHIER') return 'PENDING CASHIER';
+    return status.replaceAll('_', ' ');
+  };
+  const chargePaymentStage = (status?: string) => {
+    if (!status || status === 'PAID') return undefined;
+    const stages: Record<string, string> = {
+      CLIENT_PAYMENT_PENDING: 'WAITING FOR CLIENT PAYMENT',
+      OFFICE_PENDING_OPERATIONS: 'PENDING OPERATIONS MANAGER',
+      OFFICE_PENDING_COO: 'PENDING COO',
+      OFFICE_PENDING_FINANCE: 'PENDING FINANCE MANAGER',
+      OFFICE_ON_QUEUE: 'ON FINANCE QUEUE · FINANCE MANAGER',
+      OFFICE_READY_FOR_CASHIER: 'PENDING CASHIER',
+    };
+    return stages[status] || status.replaceAll('_', ' ');
+  };
+  const addChargePaymentStatus = (title: string, status?: string) => {
+    const stage = chargePaymentStage(status);
+    if (stage) statuses.add(`${title} · ${stage}`);
+  };
 
   if (file.taxDocumentUrl && !file.taxPaymentConfirmed) {
     statuses.add('WAITING_FOR_TAX_PAYMENT');
-    if (file.taxPaymentFlow?.status && file.taxPaymentFlow.status !== 'PAID') {
-      statuses.add(`TAX · ${file.taxPaymentFlow.status.replaceAll('_', ' ')}`);
-    }
+    const stage = declarationPaymentStage(file.taxPaymentFlow?.status);
+    if (stage) statuses.add(`TAX · ${stage}`);
   }
 
   if (file.transportMode === 'SEA') {
@@ -51,9 +81,8 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
       statuses.add('WAITING_FOR_WHARFAGE_CHARGES');
     } else if (file.wharfageDocumentUrl && !file.wharfagePaymentConfirmed) {
       statuses.add('WAITING_FOR_WHARFAGE_PAYMENT');
-      if (file.wharfagePaymentFlow?.status && file.wharfagePaymentFlow.status !== 'PAID') {
-        statuses.add(`WHARFAGE · ${file.wharfagePaymentFlow.status.replaceAll('_', ' ')}`);
-      }
+      const stage = declarationPaymentStage(file.wharfagePaymentFlow?.status);
+      if (stage) statuses.add(`WHARFAGE · ${stage}`);
     }
   }
 
@@ -73,5 +102,61 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     statuses.add('WAITING_FOR_DO_PAYMENT');
   }
 
+  addChargePaymentStatus('PORT CHARGES', file.portChargesPayment?.status);
+  addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPayment?.status);
+  addChargePaymentStatus('DELIVERY ORDER CHARGES', file.deliveryOrderChargesPayment?.status);
+  addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
+
   return [...statuses];
+}
+
+/** Describes the actor or action currently awaited across all payment requests on a file. */
+export function getShipmentPendingActions(file: ShipmentStatusFields): string[] {
+  const actions: string[] = [];
+  const declarationAction = (title: string, status?: string) => {
+    const next = status === 'PENDING_DECLARATION_MANAGER' ? 'Declaration Manager approval'
+      : status === 'PENDING_CONTACT_PERSON' ? (file.transportMode === 'AIR' ? 'Documentation Officer payer selection' : 'Assigned Declarant payer selection')
+        : status === 'REJECTED' ? 'work owner resubmission after rejection'
+        : status === 'CLIENT_PAYMENT_PENDING' ? 'client payment and proof submission'
+          : status === 'CLIENT_PROOF_SUBMITTED' ? 'Declaration clerk proof acknowledgement'
+            : status === 'OFFICE_PENDING_COO' ? 'COO approval'
+              : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager approval'
+                : status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation'
+                  : undefined;
+    if (next) actions.push(`${title}: waiting for ${next}.`);
+  };
+  const chargeAction = (title: string, status?: string) => {
+    const next = status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person payment confirmation and proof'
+      : status === 'REJECTED' ? 'Contact Person request resubmission after rejection'
+      : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
+        : status === 'OFFICE_PENDING_COO' ? 'COO approval'
+          : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager approval'
+            : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager payment prioritization'
+              : status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation'
+                : undefined;
+    if (next) actions.push(`${title}: waiting for ${next}.`);
+  };
+
+  declarationAction('Tax', file.taxPaymentFlow?.status);
+  declarationAction('Wharfage', file.wharfagePaymentFlow?.status);
+  chargeAction('Port charges', file.portChargesPayment?.status);
+  chargeAction('Swissport charges', file.swissportChargesPayment?.status);
+  chargeAction('Delivery Order charges', file.deliveryOrderChargesPayment?.status);
+  chargeAction('Delivery Order payment', file.deliveryOrderApplicationPayment?.status);
+
+  if (actions.length) return actions;
+  const fallback = file.status === 'WAITING_FOR_DECLARATION' ? 'Waiting for Declaration Manager to assign a declarant.'
+    : file.status === 'ASSIGNED_TO_DECLARANT' ? 'Declarant is processing the declaration.'
+      : file.status === 'WAITING_FOR_FINAL_ASSESSMENT' ? 'Waiting for the declaration team to complete the final assessment.'
+      : file.status === 'WAITING_FOR_TAX_PAYMENT' ? 'Waiting for tax payer selection or payment request.'
+        : file.status === 'WAITING_FOR_WHARFAGE_PAYMENT' || file.status === 'WAITING_FOR_WHARFAGE_CHARGES' ? 'Waiting for Wharfage payer selection or payment request.'
+          : file.status === 'WAITING_FOR_PERMITS' ? 'Waiting for the Permits Clerk to provide the required permits.'
+            : file.status === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ? 'Waiting for Port charges payment.'
+              : file.status === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT' ? 'Waiting for Swissport charges payment.'
+                : file.status === 'WAITING_FOR_DELIVERY_ORDER' ? 'Waiting for the Shipping Line Clerk to provide the Delivery Order.'
+                  : file.status === 'WAITING_FOR_DO_PAYMENT' ? 'Waiting for Delivery Order payment confirmation.'
+        : file.status === 'READY_FOR_OPERATIONS' ? 'Ready for Operations Manager to assign a clerk.'
+          : file.status === 'SWISSPORT_CHARGES_PAID' ? 'Ready for delivery arrangements.'
+            : undefined;
+  return fallback ? [fallback] : [];
 }
