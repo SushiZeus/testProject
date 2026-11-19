@@ -41,7 +41,15 @@ export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus
 
 /** Returns the current file status plus any parallel milestones still in progress. */
 export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[] {
-  const statuses = new Set<string>([file.status]);
+  const statusAliases: Record<string, string> = {
+    WAITING_FOR_PERMIT: 'WAITING_FOR_PERMITS',
+    WAITING_FOR_PORT_PAYMENT: 'WAITING_FOR_PORT_CHARGES_PAYMENT',
+    WAITING_FOR_SWISSPORT_PAYMENTS: 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT',
+  };
+  const normalizeStatus = (status: string) => statusAliases[status] || status;
+  const statuses = new Set<string>();
+  const addStatus = (status: string) => statuses.add(normalizeStatus(status));
+  addStatus(file.status);
   const declarationPaymentStage = (status?: string) => {
     if (!status || status === 'PAID') return undefined;
     if (status === 'PENDING_DECLARATION_MANAGER') return 'PENDING DECLARATION MANAGER';
@@ -67,39 +75,39 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   };
   const addChargePaymentStatus = (title: string, status?: string) => {
     const stage = chargePaymentStage(status);
-    if (stage) statuses.add(`${title} · ${stage}`);
+    if (stage) addStatus(`${title} · ${stage}`);
   };
 
   if (file.taxDocumentUrl && !file.taxPaymentConfirmed) {
-    statuses.add('WAITING_FOR_TAX_PAYMENT');
+    addStatus('WAITING_FOR_TAX_PAYMENT');
     const stage = declarationPaymentStage(file.taxPaymentFlow?.status);
-    if (stage) statuses.add(`TAX · ${stage}`);
+    if (stage) addStatus(`TAX · ${stage}`);
   }
 
   if (file.transportMode === 'SEA') {
     if (file.taxPaymentConfirmed && !file.wharfageDocumentUrl) {
-      statuses.add('WAITING_FOR_WHARFAGE_CHARGES');
+      addStatus('WAITING_FOR_WHARFAGE_CHARGES');
     } else if (file.wharfageDocumentUrl && !file.wharfagePaymentConfirmed) {
-      statuses.add('WAITING_FOR_WHARFAGE_PAYMENT');
+      addStatus('WAITING_FOR_WHARFAGE_PAYMENT');
       const stage = declarationPaymentStage(file.wharfagePaymentFlow?.status);
-      if (stage) statuses.add(`WHARFAGE · ${stage}`);
+      if (stage) addStatus(`WHARFAGE · ${stage}`);
     }
   }
 
   const permitsCompleted = !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.status === 'OPERATIONS_DONE';
-  if (file.requiredPermits?.length && !permitsCompleted) statuses.add('WAITING_FOR_PERMITS');
+  if (file.requiredPermits?.length && !permitsCompleted) addStatus('WAITING_FOR_PERMITS');
 
   if (file.transportMode === 'SEA' && file.portChargesUrl && !file.portChargesPaidAt && file.status !== 'PORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
-    statuses.add('WAITING_FOR_PORT_CHARGES_PAYMENT');
+    addStatus('WAITING_FOR_PORT_CHARGES_PAYMENT');
   }
   if (file.transportMode === 'AIR' && file.swissportChargesUrl && !file.swissportChargesPaidAt && file.status !== 'SWISSPORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
-    statuses.add('WAITING_FOR_SWISSPORT_CHARGES_PAYMENT');
+    addStatus('WAITING_FOR_SWISSPORT_CHARGES_PAYMENT');
   }
   if (file.transportMode === 'SEA' && file.releaseOrderUrl && !file.deliveryOrderDocumentUrl) {
-    statuses.add('WAITING_FOR_DELIVERY_ORDER');
+    addStatus('WAITING_FOR_DELIVERY_ORDER');
   }
   if (file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING') {
-    statuses.add('WAITING_FOR_DO_PAYMENT');
+    addStatus('WAITING_FOR_DO_PAYMENT');
   }
 
   addChargePaymentStatus('PORT CHARGES', file.portChargesPayment?.status);
@@ -150,7 +158,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
       : file.status === 'WAITING_FOR_FINAL_ASSESSMENT' ? 'Waiting for the declaration team to complete the final assessment.'
       : file.status === 'WAITING_FOR_TAX_PAYMENT' ? 'Waiting for tax payer selection or payment request.'
         : file.status === 'WAITING_FOR_WHARFAGE_PAYMENT' || file.status === 'WAITING_FOR_WHARFAGE_CHARGES' ? 'Waiting for Wharfage payer selection or payment request.'
-          : file.status === 'WAITING_FOR_PERMITS' ? 'Waiting for the Permits Clerk to provide the required permits.'
+      : file.status === 'WAITING_FOR_PERMITS' || file.status === 'WAITING_FOR_PERMIT' ? 'Waiting for the Permits Clerk to provide the required permits.'
             : file.status === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ? 'Waiting for Port charges payment.'
               : file.status === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT' ? 'Waiting for Swissport charges payment.'
                 : file.status === 'WAITING_FOR_DELIVERY_ORDER' ? 'Waiting for the Shipping Line Clerk to provide the Delivery Order.'

@@ -522,7 +522,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
     }
 
     const waitingForPermits = !!selectedFile.requiredPermits?.length && !selectedFile.permitsDoneAt;
-    const nextStatus = waitingForPermits ? 'WAITING_FOR_PERMIT' : 'READY_FOR_OPERATIONS';
+    const nextStatus = waitingForPermits ? 'WAITING_FOR_PERMITS' : 'READY_FOR_OPERATIONS';
     updateFileStatus(selectedFile.id, nextStatus, user.id, { declarationDoneAt: new Date() });
 
     if (waitingForPermits) {
@@ -539,14 +539,14 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
     }
     addNotification({
       userId: '5',
-      title: waitingForPermits ? 'Permit Action Required' : 'Declaration Complete - Ready for Operations',
-      message: waitingForPermits ? `File ${selectedFile.fileNumber} requires ${selectedFile.requiredPermits?.map((permit) => permit.name).join(', ')} before operations clearance` : `File ${selectedFile.fileNumber} declaration complete and ready for operations assignment`,
+      title: waitingForPermits ? 'Declaration Complete - Waiting for Permits' : 'Declaration Complete - Moved to Operations',
+      message: waitingForPermits ? `File ${selectedFile.fileNumber} requires ${selectedFile.requiredPermits?.map((permit) => permit.name).join(', ')}. The next step is permit completion, then Operations assignment.` : `File ${selectedFile.fileNumber} declaration is complete and has moved to Operations for clerk assignment.`,
       type: 'success',
       fileId: selectedFile.id,
       link: '/operations',
     });
 
-    toast.success(waitingForPermits ? 'Declaration complete - Status: WAITING FOR PERMIT' : 'Declaration complete - Status: READY FOR OPERATIONS');
+    toast.success(waitingForPermits ? 'Declaration complete - waiting for permits; next step is Operations' : 'Declaration complete - moved to Operations');
     setDeclarationDoneDialogOpen(false);
     setSelectedFile(null);
   };

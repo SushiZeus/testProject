@@ -330,9 +330,16 @@ export const useFileStore = (): FileState => {
         additionalData.taxPaymentFlow && `Tax: ${additionalData.taxPaymentFlow.status || 'updated'}`,
         additionalData.wharfagePaymentFlow && `Wharfage: ${additionalData.wharfagePaymentFlow.status || 'updated'}`,
       ].filter(Boolean);
+      const declarationHandoffDescription = additionalData.declarationDoneAt
+        ? newStatus === 'WAITING_FOR_PERMIT' || newStatus === 'WAITING_FOR_PERMITS'
+          ? 'Declaration complete - waiting for permits before Operations assignment'
+          : newStatus === 'READY_FOR_OPERATIONS'
+            ? 'Declaration complete - file moved to Operations'
+            : undefined
+        : undefined;
       const description = sameStatus
         ? [...new Set(changedFieldLabels)].join(', ') || 'File details updated'
-        : `Status changed from ${oldStatus.replaceAll('_', ' ')} to ${newStatus.replaceAll('_', ' ')}`;
+        : declarationHandoffDescription || `Status changed from ${oldStatus.replaceAll('_', ' ')} to ${newStatus.replaceAll('_', ' ')}`;
       const log: ActivityLog = {
         id: Math.random().toString(36).substr(2, 9),
         fileId,

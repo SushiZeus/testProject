@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-19 · Deduplicated declaration handoff statuses
+
+- Canonicalized singular/plural legacy Permit statuses and legacy Port/Swissport payment aliases before building file status badges, preventing duplicate labels with conflicting colors. Declaration completion now writes the canonical `WAITING_FOR_PERMITS` status.
+- After Declaration Done, the user receives a destination-specific notice: either the file moved to Operations or permits are pending before Operations assignment. The same handoff is recorded in file activity and sent to Operations.
+- Verification: TypeScript project check and Vite production build passed. Existing stale Browserslist, mixed-import, and large-bundle warnings remain; no test suite run. Local only; no deployment.
+
 ## 2026-11-19 · Approval documents and pending actors
 
 - Restyled assessment, invoice, and client payment proof links as clearly separated, labeled document buttons in the Tax/Wharfage and shipment charge approval panels.
