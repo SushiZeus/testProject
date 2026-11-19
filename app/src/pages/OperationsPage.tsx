@@ -429,15 +429,16 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       }
     );
 
-    // Notify finance
-    addNotification({
-      userId: '11', // Finance Manager
-      title: 'Permit Payment Required',
-      message: `Permit invoice uploaded for file ${selectedFile.fileNumber}`,
-      type: 'info',
-      fileId: selectedFile.id,
-      link: '/operations',
-    });
+    // Put the permit invoice in both Finance and Cashier notification queues.
+    mockUsers.filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
+      .forEach((candidate) => addNotification({
+        userId: candidate.id,
+        title: 'Permit Payment Required',
+        message: `Permit invoice uploaded for file ${selectedFile.fileNumber}`,
+        type: 'info',
+        fileId: selectedFile.id,
+        link: `/files/${selectedFile.id}`,
+      }));
 
     toast.success('Permit invoice uploaded - Waiting for payment');
     setPermitInvoiceDialogOpen(false);
@@ -780,6 +781,15 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       permitsDoneAt: undefined,
       assignedPermitsClerkId: user.id,
     });
+    mockUsers.filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
+      .forEach((candidate) => addNotification({
+        userId: candidate.id,
+        title: 'Permit Payment Required',
+        message: `${selectedPermit.name} invoice is awaiting payment confirmation for file ${file.fileNumber}`,
+        type: 'info',
+        fileId: file.id,
+        link: `/files/${file.id}`,
+      }));
     toast.success(`Invoice uploaded for ${requiredPermits.find((permit) => permit.id === permitId)?.name}`);
   };
 
@@ -837,7 +847,21 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     const requiredPermits: ShipmentPermitRequirement[] = (file.requiredPermits || []).map((permit) => permit.id === permitId
       ? { ...permit, paidAt: new Date(), paidBy: user.id }
       : permit);
-    updateFileStatus(file.id, file.status, user.id, { requiredPermits });
+    const invoicePermits = requiredPermits.filter((permit) => !!permit.invoiceUrl);
+    const allInvoicePaymentsConfirmed = invoicePermits.length > 0 && invoicePermits.every((permit) => !!permit.paidAt);
+    updateFileStatus(file.id, allInvoicePaymentsConfirmed && file.status === 'WAITING_FOR_PERMIT_PAYMENTS' ? 'PERMIT_PAYMENTS_DONE' : file.status, user.id, {
+      requiredPermits,
+      ...(allInvoicePaymentsConfirmed ? { permitPaymentsDoneAt: new Date() } : {}),
+    });
+    const permitsClerk = mockUsers.find((candidate) => candidate.id === file.assignedPermitsClerkId && candidate.isActive);
+    if (permitsClerk) addNotification({
+      userId: permitsClerk.id,
+      title: 'Permit Payment Confirmed',
+      message: `Permit invoice payment was confirmed for file ${file.fileNumber}`,
+      type: 'success',
+      fileId: file.id,
+      link: `/files/${file.id}`,
+    });
     toast.success(`Payment confirmed for ${requiredPermits.find((permit) => permit.id === permitId)?.name}`);
   };
 

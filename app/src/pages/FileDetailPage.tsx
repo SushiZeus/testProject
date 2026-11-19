@@ -50,6 +50,7 @@ import { getShipmentDisplayStatuses, getShipmentPendingActions } from '@/utils/s
 import { getFileProgress } from '@/utils/fileProgress';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
+import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 
 interface TimelineItemProps {
   status: string;
@@ -344,6 +345,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
       </Card>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {file.transportMode === 'SEA' && <PermitPaymentPanel file={file} />}
         {file.taxDocumentUrl && <DeclarationPaymentPanel file={file} kind="TAX" />}
         {file.transportMode === 'SEA' && file.wharfageDocumentUrl && <DeclarationPaymentPanel file={file} kind="WHARFAGE" />}
         {file.transportMode === 'SEA' && file.portChargesUrl && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}

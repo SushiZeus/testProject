@@ -1026,6 +1026,34 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       { label: 'Wharfage', flowKey: 'wharfagePaymentFlow' as const },
     ];
     files.forEach((file) => {
+      if (user.role === 'finance_manager' || user.role === 'cashier') {
+        const permitInvoices = (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt);
+        permitInvoices.forEach((permit) => tasks.push({
+          id: `permit-payment-${file.id}-${permit.id}`,
+          title: `Permit payment · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: `${permit.name} invoice · Confirm payment`,
+          status: 'WAITING FOR PERMIT PAYMENT',
+          route: 'files/:id',
+          createdAt: permit.invoiceUploadedAt || file.updatedAt,
+        }));
+
+        // Older files store a single permit invoice directly on the shipment record.
+        if (!permitInvoices.length && file.permitInvoiceUrl && file.status === 'WAITING_FOR_PERMIT_PAYMENTS') {
+          tasks.push({
+            id: `permit-payment-${file.id}-legacy`,
+            title: `Permit payment · ${file.fileNumber}`,
+            fileId: file.id,
+            fileNumber: file.fileNumber,
+            description: 'Permit invoice · Confirm payment',
+            status: 'WAITING FOR PERMIT PAYMENT',
+            route: 'files/:id',
+            createdAt: file.updatedAt,
+          });
+        }
+      }
+
       declarationStages.filter(({ label }) => label !== 'Wharfage' || file.transportMode === 'SEA').forEach(({ label, flowKey }) => {
         const flow = file[flowKey];
         if (!flow?.status) return;
