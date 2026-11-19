@@ -28,6 +28,7 @@ import type { AppRoute } from '@/App';
 import { mockUsers } from '@/data/mockData';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 interface DriverWorkloadCardProps {
   driver: User;
@@ -323,7 +324,7 @@ export function DriversPage({ navigate }: DriversPageProps) {
                     <tr key={file.id} className="border-b hover:bg-gray-50 transition-colors">
                       <td className="py-4 px-4">
                         <div>
-                          <p className="font-mono font-medium text-blue-600">{file.fileNumber}</p>
+                          <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-mono font-medium" />
                           <p className="text-sm text-gray-500">{file.shipmentType} | {file.transportMode}</p>
                         </div>
                       </td>

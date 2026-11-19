@@ -44,6 +44,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { resetPettyCashData } from '@/utils/resetPettyCash';
 import { LoansPage } from '@/pages/LoansPage';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 const requiresOperationsAndCooApproval = (request: PettyCashRequest) =>
   request.requester?.role === 'permits_clerk' || request.requester?.role === 'shipping_line_clerk';
@@ -1336,7 +1337,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
                 {selectedRequest.fileId && (
                   <div>
                     <Label className="text-gray-500">File Reference</Label>
-                    <p className="mt-1">{selectedRequest.file?.fileNumber}</p>
+                    {selectedRequest.file && <ShipmentFileLink fileId={selectedRequest.file.id} fileNumber={selectedRequest.file.fileNumber} navigate={navigate} className="mt-1" />}
                   </div>
                 )}
 

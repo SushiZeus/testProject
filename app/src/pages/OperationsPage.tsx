@@ -51,6 +51,7 @@ import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { createPdfFile } from '@/utils/createPdfFile';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 interface WorkloadCardProps {
   clerk: User;
@@ -1359,7 +1360,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                         <tr key={file.id} className="border-b hover:bg-gray-50 transition-colors">
                           <td className="py-4 px-4">
                             <div>
-                              <p className="font-mono font-medium text-blue-600">{file.fileNumber}</p>
+                              <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-mono font-medium" />
                               <p className="text-sm text-gray-500">{file.shipmentType} | {file.transportMode}</p>
                             </div>
                           </td>

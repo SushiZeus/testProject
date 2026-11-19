@@ -26,6 +26,8 @@ import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
 import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
+import { usePettyCashStore } from '@/store/pettyCashStore';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 interface StatCardProps {
   title: string;
@@ -96,10 +98,11 @@ function StatCard({ title, value, description, icon: Icon, trend, color, onClick
 interface RecentFileCardProps {
   file: ShipmentFile;
   onClick: () => void;
+  navigate: (route: AppRoute, params?: Record<string, string>) => void;
   hideShippingStatuses?: boolean;
 }
 
-function RecentFileCard({ file, onClick, hideShippingStatuses = false }: RecentFileCardProps) {
+function RecentFileCard({ file, onClick, navigate, hideShippingStatuses = false }: RecentFileCardProps) {
   return (
     <div
       onClick={onClick}
@@ -110,7 +113,7 @@ function RecentFileCard({ file, onClick, hideShippingStatuses = false }: RecentF
           <FileText className="w-5 h-5 text-blue-600" />
         </div>
         <div>
-          <p className="font-medium text-gray-900">{file.fileNumber}</p>
+          <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-medium text-gray-900" />
           <p className="text-sm text-gray-500">{file.client?.name}</p>
         </div>
       </div>
@@ -135,6 +138,7 @@ interface DashboardPageProps {
 export function DashboardPage({ navigate }: DashboardPageProps) {
   const { user } = useAuthStore();
   const { files, activityLogs } = useFileStore();
+  const { requests: pettyCashRequests } = usePettyCashStore();
 
   const [stats, setStats] = useState({
     totalFiles: 0,
@@ -364,7 +368,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
           {
             title: 'Pending Approvals',
-            value: stats.pendingApprovals,
+            value: approvalTasks.length,
             icon: DollarSign,
             color: 'amber' as const,
             clickable: true,
@@ -412,7 +416,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           ...commonStats,
           {
             title: 'Pending Approvals',
-            value: stats.pendingApprovals,
+            value: approvalTasks.length,
             icon: DollarSign,
             color: 'red' as const,
             clickable: true,
@@ -460,7 +464,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           ...commonStats,
           {
             title: 'Pending COO Approvals',
-            value: stats.pendingApprovals,
+            value: approvalTasks.length,
             icon: DollarSign,
             color: 'red' as const,
             clickable: true,
@@ -504,7 +508,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
           {
             title: 'Pending Approvals',
-            value: stats.pendingApprovals,
+            value: approvalTasks.length,
             icon: DollarSign,
             color: 'purple' as const,
             clickable: true,
@@ -516,7 +520,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           ...commonStats,
           {
             title: 'Pending Approvals',
-            value: stats.pendingApprovals,
+            value: approvalTasks.length,
             icon: DollarSign,
             color: 'red' as const,
             clickable: true,
@@ -540,7 +544,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           ...commonStats,
           {
             title: 'Pending Payments',
-            value: stats.pendingApprovals,
+            value: approvalTasks.length,
             icon: DollarSign,
             color: 'red' as const,
             clickable: true,
@@ -980,19 +984,102 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     const hasChargeInvoice = !!(file.portChargesUrl || file.swissportChargesUrl || file.doChargesInvoiceUrl || file.doPaymentRequestInvoiceUrl);
     return hasChargeInvoice && paymentFlowFor(file).some((flow) => !flow?.payer);
   });
-  const canViewPaymentContactQueue = !!user && ['contact_person', 'documentation_officer', 'declarant'].includes(user.role);
-  const contactPaymentTasks = user && canViewPaymentContactQueue
-    ? files.flatMap((file) => {
-        return ([
-          { label: 'Taxes', flow: file.taxPaymentFlow },
-          ...(file.transportMode === 'SEA' ? [{ label: 'Wharfage', flow: file.wharfagePaymentFlow }] : []),
-        ]).filter(({ flow }) =>
-          (flow?.status === 'PENDING_CONTACT_PERSON' || flow?.status === 'CLIENT_PAYMENT_PENDING') &&
-          isDeclarationPaymentContact(user, file, flow?.requestedBy)
-        )
-          .map(({ label, flow }) => ({ file, label, flow }));
-      })
-    : [];
+  const approvalTasks = useMemo(() => {
+    if (!user) return [];
+    const tasks: Array<{ id: string; title: string; fileId?: string; fileNumber?: string; description: string; status: string; route: AppRoute; createdAt: Date | string }> = [];
+    const pettyCashStatuses: Record<string, string[]> = {
+      hr_manager: ['PENDING_HR_APPROVAL'],
+      operations_manager: ['PENDING_MANAGER_APPROVAL'],
+      declaration_manager: ['PENDING_DECLARATION_MANAGER_APPROVAL'],
+      coo: ['PENDING_COO_APPROVAL'],
+      finance_manager: ['APPROVED_BY_COO', 'COO_DIRECT_TO_FINANCE', 'PENDING_FINANCE', 'ON_QUEUE'],
+      cashier: ['PENDING_PAYMENT'],
+    };
+
+    pettyCashRequests.forEach((request) => {
+      if (request.requestedBy === user.id || !pettyCashStatuses[user.role]?.includes(request.status)) return;
+      tasks.push({
+        id: `fund-${request.id}`,
+        title: `Fund request ${request.requestNumber}`,
+        fileId: request.fileId,
+        fileNumber: files.find((file) => file.id === request.fileId)?.fileNumber || request.file?.fileNumber,
+        description: `${request.requester?.name || 'Staff member'} · ${request.currency} ${request.amount.toLocaleString()} · ${request.description}`,
+        status: request.status.replace(/_/g, ' '),
+        route: 'petty-cash',
+        createdAt: request.createdAt,
+      });
+    });
+
+    const declarationStages = [
+      { label: 'Taxes', flowKey: 'taxPaymentFlow' as const },
+      { label: 'Wharfage', flowKey: 'wharfagePaymentFlow' as const },
+    ];
+    files.forEach((file) => {
+      declarationStages.filter(({ label }) => label !== 'Wharfage' || file.transportMode === 'SEA').forEach(({ label, flowKey }) => {
+        const flow = file[flowKey];
+        if (!flow?.status) return;
+        const isOwner = flow.requestedBy === user.id;
+        const assignedContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
+        const roleStage =
+          (user.role === 'declaration_manager' && flow.status === 'PENDING_DECLARATION_MANAGER') ||
+          (['documentation_officer', 'declarant', 'contact_person'].includes(user.role) && assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
+          (isOwner && flow.status === 'CLIENT_PROOF_SUBMITTED') ||
+          (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
+          (user.role === 'finance_manager' && flow.status === 'OFFICE_PENDING_FINANCE') ||
+          (user.role === 'cashier' && flow.status === 'OFFICE_READY_FOR_CASHIER');
+        if (!roleStage) return;
+        const action = flow.status === 'PENDING_CONTACT_PERSON' ? 'Select payer'
+          : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Share client payment proof'
+            : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Acknowledge client payment'
+              : flow.status === 'PENDING_DECLARATION_MANAGER' ? 'Review declaration request'
+                : flow.status === 'OFFICE_PENDING_COO' ? 'Review office payment'
+                  : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Prioritize payment'
+                    : 'Confirm payment';
+        tasks.push({
+          id: `${flowKey}-${file.id}`,
+          title: `${label} payment · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: action,
+          status: flow.status.replace(/_/g, ' '),
+          route: 'files/:id',
+          createdAt: flow.requestedAt || file.updatedAt,
+        });
+      });
+
+      const chargeStages = [
+        { label: 'Port charges', flow: file.portChargesPayment, available: !!file.portChargesUrl },
+        { label: 'Swissport charges', flow: file.swissportChargesPayment, available: !!file.swissportChargesUrl },
+        { label: 'Delivery Order charges', flow: file.deliveryOrderChargesPayment, available: !!file.doChargesInvoiceUrl },
+        { label: 'Delivery Order payment', flow: file.deliveryOrderApplicationPayment, available: !!file.doPaymentRequestInvoiceUrl },
+      ];
+      chargeStages.forEach(({ label, flow, available }) => {
+        if (!available || !flow?.status) return;
+        const assignedStage =
+          (user.role === 'operations_manager' && flow.status === 'OFFICE_PENDING_OPERATIONS') ||
+          (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
+          (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
+          (user.role === 'cashier' && flow.status === 'OFFICE_READY_FOR_CASHIER');
+        if (!assignedStage) return;
+        tasks.push({
+          id: `charge-${label}-${file.id}`,
+          title: `${label} · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
+            : flow.status === 'OFFICE_PENDING_COO' ? 'COO review'
+              : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Finance payment prioritization'
+                : flow.status === 'OFFICE_ON_QUEUE' ? 'Finance payment queue'
+                  : 'Cashier payment confirmation',
+          status: flow.status.replace(/_/g, ' '),
+          route: 'files/:id',
+          createdAt: file.updatedAt,
+        });
+      });
+    });
+
+    return tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  }, [user, pettyCashRequests, files]);
   const officeChargeFilesAt = (status: string) => files.filter((file) => paymentFlowFor(file).some((flow) => flow?.payer === 'OFFICE' && flow.status === status));
   const officeChargeOpsPending = officeChargeFilesAt('OFFICE_PENDING_OPERATIONS');
   const officeChargeCooPending = officeChargeFilesAt('OFFICE_PENDING_COO');
@@ -1071,7 +1158,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
 
       {/* Stats Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {useMemo(() => getRoleSpecificStats(), [user, stats, files]).map((stat, index) => (
+        {useMemo(() => getRoleSpecificStats(), [user, stats, files, approvalTasks]).map((stat, index) => (
           <StatCard
             key={index}
             title={stat.title}
@@ -1084,25 +1171,28 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         ))}
       </div>
 
-      {canViewPaymentContactQueue && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Tax &amp; Wharfage Requests</CardTitle>
-            <CardDescription>Choose who pays or upload proof for client-paid charges.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {contactPaymentTasks.length ? contactPaymentTasks.map(({ file, label, flow }) => (
-              <div key={`${file.id}-${label}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3">
-                <div>
-                  <p className="font-medium">{label} · {file.fileNumber}</p>
-                  <p className="text-sm text-slate-500">{flow?.status === 'PENDING_CONTACT_PERSON' ? 'Select client or office payment' : 'Upload client payment proof'}</p>
-                </div>
-                <Button size="sm" onClick={() => navigate('files/:id', { id: file.id })}>Open request</Button>
+      <Card>
+        <CardHeader>
+          <CardTitle>Approvals &amp; Requests Requiring Your Action</CardTitle>
+          <CardDescription>Requests assigned to your approval or payment stage. Reviewing one opens its existing workflow so it continues to the next approver.</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {approvalTasks.length ? approvalTasks.map((task) => (
+            <div key={task.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50/60 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="font-medium text-slate-900">
+                  {task.fileId && task.fileNumber ? <><span>{task.title.split(` · ${task.fileNumber}`)[0]} · </span><ShipmentFileLink fileId={task.fileId} fileNumber={task.fileNumber} navigate={navigate} className="font-mono" /></> : task.title}
+                </p>
+                <p className="break-words text-sm text-slate-600">{task.description}</p>
+                <Badge variant="secondary" className="mt-2">{task.status}</Badge>
               </div>
-            )) : <p className="text-sm text-slate-500">No tax or wharfage actions need your attention.</p>}
-          </CardContent>
-        </Card>
-      )}
+              <Button size="sm" onClick={() => navigate(task.route, task.fileId ? { id: task.fileId } : undefined)}>
+                Review request <ArrowRight className="ml-2 h-4 w-4" />
+              </Button>
+            </div>
+          )) : <p className="text-sm text-slate-500">No approvals or requests are waiting for your action.</p>}
+        </CardContent>
+      </Card>
 
       <section aria-labelledby="file-status-overview-title" className="space-y-4">
         <div>
@@ -1140,7 +1230,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                 return (
                   <button key={movement.id} type="button" className="flex w-full flex-wrap items-center justify-between gap-2 py-3 text-left hover:bg-slate-50" onClick={() => navigate('files/:id', { id: movementFile.id })}>
                     <span className="min-w-0">
-                      <span className="mr-2 font-medium text-slate-900">{movementFile.fileNumber}</span>
+                      <span className="mr-2 font-medium text-blue-700 underline underline-offset-2">{movementFile.fileNumber}</span>
                       <span className="text-sm text-slate-600">{movement.description}</span>
                     </span>
                     <span className="shrink-0 text-xs text-slate-500">{new Date(movement.createdAt).toLocaleString()}</span>
@@ -1241,7 +1331,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                         </div>
                         <div className="flex-1">
                           <div className="flex items-center gap-2">
-                            <p className="font-semibold text-gray-900">{file.fileNumber}</p>
+                            <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-semibold" />
                             <Badge variant="secondary" className="text-xs bg-blue-100 text-blue-700">
                               {file.transportMode}
                             </Badge>
@@ -1327,6 +1417,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                       key={file.id}
                       file={file}
                       onClick={() => navigate('files/:id', { id: file.id })}
+                      navigate={navigate}
                       hideShippingStatuses={user?.role === 'permits_clerk'}
                     />
                   ))

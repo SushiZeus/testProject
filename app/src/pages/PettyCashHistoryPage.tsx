@@ -24,6 +24,7 @@ import { usePettyCashStore } from '@/store/pettyCashStore';
 import type { PettyCashRequest, PettyCashStatus } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 interface PettyCashHistoryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -307,7 +308,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                       </td>
                       <td className="py-4 px-4">
                         {request.file ? (
-                          <p className="text-sm text-blue-600">{request.file.fileNumber}</p>
+                          <ShipmentFileLink fileId={request.file.id} fileNumber={request.file.fileNumber} navigate={navigate} className="text-sm" />
                         ) : (
                           <p className="text-sm text-gray-500">General Request</p>
                         )}
@@ -374,7 +375,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
               {selectedRequest.file && (
                 <div>
                   <Label className="text-gray-500">Related File</Label>
-                  <p className="font-mono">{selectedRequest.file.fileNumber}</p>
+                  <ShipmentFileLink fileId={selectedRequest.file.id} fileNumber={selectedRequest.file.fileNumber} navigate={navigate} className="font-mono" />
                 </div>
               )}
 

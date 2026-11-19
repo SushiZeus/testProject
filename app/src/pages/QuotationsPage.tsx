@@ -26,6 +26,7 @@ import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { mockUsers } from '@/data/mockData';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 interface QuotationsPageProps {
   navigate: (route: AppRoute) => void;
@@ -55,7 +56,7 @@ const COMMERCIAL_STATUSES = [
   'COMMERCIAL_APPROVED',
 ];
 
-export function QuotationsPage({ navigate: _navigate }: QuotationsPageProps) {
+export function QuotationsPage({ navigate }: QuotationsPageProps) {
   const { user } = useAuthStore();
   const { files, updateFileStatus } = useFileStore();
   const { addNotification } = useNotificationStore();
@@ -203,7 +204,7 @@ export function QuotationsPage({ navigate: _navigate }: QuotationsPageProps) {
               }
             </div>
             <div>
-              <p className="font-semibold text-sm">{file.fileNumber}</p>
+              <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="text-sm font-semibold" />
               <p className="text-xs text-gray-500">{file.client?.name || 'Unknown Client'}</p>
               <p className="text-xs text-gray-400 mt-0.5">
                 {file.serviceType === 'DOCUMENT_HANDOVER' ? 'Doc Handover' : 'Transportation'} •{' '}

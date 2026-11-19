@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Textarea } from '@/components/ui/textarea';
 import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
+import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 
@@ -61,7 +62,7 @@ export function CommentsPage({ navigate }: Props) {
           <CardContent className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 p-3">
               <div>
-                <p className="font-semibold text-slate-900">{selectedFile.fileNumber}</p>
+                <ShipmentFileLink fileId={selectedFile.id} fileNumber={selectedFile.fileNumber} navigate={navigate} className="font-semibold text-slate-900" />
                 <p className="text-sm text-slate-600">{selectedFile.client?.name || 'Client details unavailable'} · {selectedFile.status.replace(/_/g, ' ')}</p>
               </div>
               <Button variant="outline" size="sm" onClick={() => navigate('files/:id', { id: selectedFile.id })}>Open file</Button>
