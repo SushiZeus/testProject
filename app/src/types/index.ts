@@ -49,6 +49,8 @@ export interface ShipmentChargePaymentFlow {
   financePaidAt?: Date;
   financePriorityBy?: string;
   financePriorityAt?: Date;
+  financePaymentProofUrl?: string;
+  cashierPaymentProofUrl?: string;
   cashierPaidBy?: string;
   cashierPaidAt?: Date;
 }
@@ -60,6 +62,7 @@ export type DeclarationPaymentStatus =
   | 'CLIENT_PROOF_SUBMITTED'
   | 'OFFICE_PENDING_COO'
   | 'OFFICE_PENDING_FINANCE'
+  | 'OFFICE_ON_QUEUE'
   | 'OFFICE_READY_FOR_CASHIER'
   | 'PAID'
   | 'REJECTED';
@@ -82,6 +85,13 @@ export interface DeclarationPaymentFlow {
   financeReviewedAt?: Date;
   cashierPaidBy?: string;
   cashierPaidAt?: Date;
+  financePaidBy?: string;
+  financePaidAt?: Date;
+  financePriorityBy?: string;
+  financePriorityAt?: Date;
+  financePaymentProofUrl?: string;
+  cashierPaymentProofUrl?: string;
+  paymentProofUrl?: string;
   rejectedByRole?: UserRole;
 }
 
@@ -269,6 +279,8 @@ export interface ShipmentPermitRequirement {
   invoiceUploadedAt?: Date;
   paidAt?: Date;
   paidBy?: string;
+  paymentFlow?: ShipmentChargePaymentFlow;
+  paymentProofUrl?: string;
 }
 
 export interface ShipmentFile {
@@ -352,6 +364,8 @@ export interface ShipmentFile {
   permitInvoiceUrl?: string;
   permitDocumentUrl?: string;
   permitPaymentsDoneAt?: Date;
+  permitPaymentFlow?: ShipmentChargePaymentFlow;
+  permitPaymentProofUrl?: string;
   permitsDoneAt?: Date; // When permits clerk marks permits as done
   
   // Shipping line fields (SEA only)

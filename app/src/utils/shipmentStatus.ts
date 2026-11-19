@@ -94,6 +94,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     if (status === 'CLIENT_PROOF_SUBMITTED') return 'PENDING CLERK ACKNOWLEDGEMENT';
     if (status === 'OFFICE_PENDING_COO') return 'PENDING COO';
     if (status === 'OFFICE_PENDING_FINANCE') return 'PENDING FINANCE MANAGER';
+    if (status === 'OFFICE_ON_QUEUE') return 'ON PAYMENT QUEUE · FINANCE MANAGER';
     if (status === 'OFFICE_READY_FOR_CASHIER') return 'PENDING CASHIER';
     return status.replaceAll('_', ' ');
   };
@@ -164,8 +165,9 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
         : status === 'CLIENT_PAYMENT_PENDING' ? 'client payment and proof submission'
           : status === 'CLIENT_PROOF_SUBMITTED' ? 'Declaration clerk proof acknowledgement'
             : status === 'OFFICE_PENDING_COO' ? 'COO approval'
-              : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager approval'
-                : status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation'
+              : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager payment decision'
+                : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager release or payment'
+                  : status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation'
                   : undefined;
     if (next) actions.push(`${title}: waiting for ${next}.`);
   };
@@ -174,8 +176,8 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
       : status === 'REJECTED' ? 'Contact Person request resubmission after rejection'
       : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
         : status === 'OFFICE_PENDING_COO' ? 'COO approval'
-          : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager approval'
-            : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager payment prioritization'
+          : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager payment decision'
+            : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager release or payment'
               : status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation'
                 : undefined;
     if (next) actions.push(`${title}: waiting for ${next}.`);

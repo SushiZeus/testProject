@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CheckCircle, FileText, Receipt, Wallet } from 'lucide-react';
+import { CheckCircle, FileText, Receipt } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -8,6 +8,7 @@ import { useAuthStore } from '@/store/authStore';
 import { useDocumentStore } from '@/store/documentStore';
 import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { mockUsers } from '@/data/mockData';
 import type { ShipmentChargePaymentFlow, ShipmentChargeType, ShipmentFile } from '@/types';
 import { toast } from 'sonner';
 
@@ -65,7 +66,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
       : flow.status === 'OFFICE_PENDING_FINANCE'
         ? 'Next approver: Finance Manager'
         : flow.status === 'OFFICE_ON_QUEUE'
-          ? 'Pending action: Finance Manager payment prioritization'
+          ? (canCashier ? 'Queued for payments · Finance Manager must release or pay this request' : 'Pending action: Finance Manager payment decision')
           : flow.status === 'OFFICE_READY_FOR_CASHIER'
             ? 'Next approver: Cashier'
             : flow.status === 'CLIENT_PAYMENT_PENDING'
@@ -86,6 +87,21 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
       ...(paid && chargeType === 'DELIVERY_ORDER_APPLICATION' ? { doPaymentRequestStatus: 'PAID', doPaymentRequestPaidAt: new Date(), deliveryOrderPaymentsDoneAt: new Date() } : {}),
     });
   };
+
+  const notifyRole = (role: 'finance_manager' | 'cashier', title: string, message: string) => {
+    mockUsers.filter((candidate) => candidate.role === role && candidate.isActive).forEach((recipient) => addNotification({
+      userId: recipient.id, title, message, type: 'info', fileId: file.id, link: `/files/${file.id}`,
+    }));
+  };
+
+  const uploadPaymentProof = async (proof: File) => uploadDocument({
+    file: proof,
+    category: 'shipment',
+    subCategory: `${chargeType.toLowerCase()}_office_payment_proof`,
+    relatedFileId: file.id,
+    description: `${config.title} office payment proof for ${file.fileNumber}`,
+    visibility: 'public',
+  }, user!.id);
 
   const confirmClientPayment = async () => {
     if (!user || !isContactPerson) return;
@@ -132,33 +148,65 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
     toast.success(approve ? 'Charge request approved' : 'Charge request rejected');
   };
 
-  const financeSetsPriority = (payNow: boolean) => {
+  const financeSetsPriority = async (action: 'queue' | 'paid' | 'cashier') => {
     if (!user) return;
-    const nextFlow = { ...flow, status: payNow ? 'OFFICE_READY_FOR_CASHIER' as const : 'OFFICE_ON_QUEUE' as const, financePriorityBy: user.id, financePriorityAt: new Date() };
-    save(nextFlow);
-    if (payNow) {
-      addNotification({ userId: '12', title: 'Payment Ready for Cashier', message: `${config.title} for file ${file.fileNumber} is prioritized for payment.`, type: 'warning', fileId: file.id, link: `/files/${file.id}` });
-      toast.success(`${config.title} sent to Cashier for payment`);
-    } else {
-      addNotification({ userId: '10', title: 'Payment Added to Queue', message: `${config.title} for file ${file.fileNumber} is on the Finance Manager payment queue.`, type: 'info', fileId: file.id, link: `/files/${file.id}` });
-      addNotification({ userId: '1', title: 'Payment Added to Queue', message: `${config.title} for file ${file.fileNumber} is on the Finance Manager payment queue.`, type: 'info', fileId: file.id, link: `/files/${file.id}` });
-      addNotification({ userId: '3', title: 'Payment Added to Queue', message: `${config.title} for file ${file.fileNumber} is on the Finance Manager payment queue.`, type: 'info', fileId: file.id, link: `/files/${file.id}` });
-      toast.info(`${config.title} added to payment queue`);
+    try {
+      const paidAt = action === 'paid' ? new Date() : undefined;
+      const proof = action === 'paid' && proofFile ? await uploadPaymentProof(proofFile) : undefined;
+      const nextFlow: ShipmentChargePaymentFlow = {
+        ...flow,
+        status: action === 'queue' ? 'OFFICE_ON_QUEUE' : action === 'cashier' ? 'OFFICE_READY_FOR_CASHIER' : 'PAID',
+        financePriorityBy: user.id,
+        financePriorityAt: new Date(),
+        ...(action === 'paid' ? { financePaidBy: user.id, financePaidAt: paidAt, ...(proof ? { financePaymentProofUrl: proof.fileUrl } : {}) } : {}),
+      };
+      save(nextFlow, action === 'paid');
+      setProofFile(null);
+      const message = action === 'queue'
+        ? `${config.title} for file ${file.fileNumber} is queued. Finance Manager approval is required before Cashier can pay.`
+        : action === 'cashier'
+          ? `${config.title} for file ${file.fileNumber} is approved for Cashier payment.`
+          : `${config.title} for file ${file.fileNumber} was marked paid by Finance Manager.${proof ? ' Payment proof is attached.' : ''}`;
+      notifyRole('cashier', action === 'queue' ? 'Payment queued for review' : action === 'cashier' ? 'Payment approved for Cashier' : 'Payment marked paid by Finance', message);
+      toast.success(action === 'queue' ? `${config.title} queued for payments` : action === 'cashier' ? `${config.title} approved for Cashier` : `${config.title} marked paid`);
+    } catch {
+      toast.error('Could not save payment proof. Try a smaller file or mark the request again.');
     }
   };
 
-  const cashierPays = () => {
+  const cashierPays = async () => {
     if (!user || !canCashier || flow.status !== 'OFFICE_READY_FOR_CASHIER') return;
-    const now = new Date();
-    save({ ...flow, status: 'PAID', cashierPaidBy: user.id, cashierPaidAt: now }, true);
-    toast.success(`${config.title} payment confirmed by Cashier`);
+    try {
+      const now = new Date();
+      const proof = proofFile ? await uploadPaymentProof(proofFile) : undefined;
+      save({ ...flow, status: 'PAID', cashierPaidBy: user.id, cashierPaidAt: now, ...(proof ? { cashierPaymentProofUrl: proof.fileUrl } : {}) }, true);
+      setProofFile(null);
+      notifyRole('finance_manager', 'Cashier confirmed payment', `${config.title} for file ${file.fileNumber} has been paid by Cashier.${proof ? ' Payment proof is attached.' : ''}`);
+      toast.success(`${config.title} payment confirmed by Cashier`);
+    } catch {
+      toast.error('Could not save payment proof. Try a smaller file or confirm again.');
+    }
+  };
+
+  const attachPaymentProof = async () => {
+    if (!user || !proofFile || flow.status !== 'PAID' || (!canFinance && !canCashier)) return;
+    try {
+      const proof = await uploadPaymentProof(proofFile);
+      const nextFlow = { ...flow, ...(canFinance ? { financePaymentProofUrl: proof.fileUrl } : { cashierPaymentProofUrl: proof.fileUrl }) };
+      save(nextFlow);
+      setProofFile(null);
+      notifyRole(canFinance ? 'cashier' : 'finance_manager', 'Payment proof added', `${config.title} proof of payment for file ${file.fileNumber} was attached.`);
+      toast.success('Payment proof attached');
+    } catch {
+      toast.error('Could not save payment proof. Try a smaller file.');
+    }
   };
 
   return (
     <div className="mt-3 rounded-md border bg-slate-50 p-3 space-y-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="font-medium">{config.title}{amount != null ? ` · ${currency} ${amount.toLocaleString()}` : ''}</div>
-        <Badge variant="secondary">{label}</Badge>
+        <Badge className={flow.status === 'PAID' || file[config.paidKey] ? 'bg-green-100 text-green-800' : flow.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : flow.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : ''}>{label}</Badge>
       </div>
       <div className="flex flex-wrap gap-3 rounded-md border border-slate-200 bg-white p-3" aria-label="Charge documents">
         <a
@@ -179,6 +227,8 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
             View client payment proof
           </a>
         )}
+        {flow.financePaymentProofUrl && <a href={flow.financePaymentProofUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 font-medium text-emerald-800 shadow-sm"><Receipt className="h-4 w-4" />Finance payment proof</a>}
+        {flow.cashierPaymentProofUrl && <a href={flow.cashierPaymentProofUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 font-medium text-emerald-800 shadow-sm"><Receipt className="h-4 w-4" />Cashier payment proof</a>}
       </div>
       {pendingAction && (
         <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900" role="status">
@@ -214,14 +264,16 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
         <div className="space-y-2"><Label>COO description</Label><Textarea value={cooComment} onChange={(event) => setCooComment(event.target.value)} placeholder="Describe the approval or rejection" /><div className="flex gap-2"><Button size="sm" onClick={() => managerDecision(true, 'coo')}>Approve</Button><Button size="sm" variant="destructive" onClick={() => managerDecision(false, 'coo')}>Reject</Button></div></div>
       )}
       {flow.cooComment && <p className="text-slate-600">COO: {flow.cooComment}</p>}
-      {flow.payer === 'OFFICE' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status || '') && canFinance && <div className="flex flex-wrap gap-2"><Button size="sm" onClick={() => financeSetsPriority(true)}><Wallet className="mr-2 h-4 w-4" />Pay</Button><Button size="sm" variant="outline" onClick={() => financeSetsPriority(false)}>On queue</Button></div>}
-      {flow.payer === 'OFFICE' && flow.status === 'OFFICE_READY_FOR_CASHIER' && canCashier && <Button size="sm" onClick={cashierPays}><CheckCircle className="mr-2 h-4 w-4" />Mark paid</Button>}
+      {flow.payer === 'OFFICE' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status || '') && canFinance && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => financeSetsPriority('queue')}>Queue for payments</Button><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => financeSetsPriority('paid')}>Paid</Button><Button size="sm" onClick={() => financeSetsPriority('cashier')}>Approved for cashier</Button></div></div>}
+      {flow.payer === 'OFFICE' && flow.status === 'OFFICE_ON_QUEUE' && canCashier && <p className="text-amber-800">Queued for payments. Only Finance Manager can release this request or mark it paid.</p>}
+      {flow.payer === 'OFFICE' && flow.status === 'OFFICE_READY_FOR_CASHIER' && canCashier && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={cashierPays}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment done</Button></div>}
+      {flow.status === 'PAID' && ((canFinance && !flow.financePaymentProofUrl) || (canCashier && !flow.cashierPaymentProofUrl)) && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" variant="outline" disabled={!proofFile} onClick={attachPaymentProof}>Attach proof of payment</Button></div>}
       {flow.status === 'REJECTED' && <p className="text-red-700">Rejected{flow.operationsComment ? ` by Operations Manager: ${flow.operationsComment}` : flow.cooComment ? ` by COO: ${flow.cooComment}` : ''}</p>}
       {flow.status === 'PAID' && <p className="text-green-700">Payment confirmed{flow.clientPaidAt ? ' by client contact' : flow.financePaidAt ? ' by Finance' : ''}.</p>}
       {flow.status === 'OFFICE_PENDING_OPERATIONS' && !canOperations && <p className="text-slate-600">Waiting for Operations Manager review.</p>}
       {flow.status === 'OFFICE_PENDING_COO' && !canCoo && <p className="text-slate-600">Waiting for COO review.</p>}
       {flow.status === 'OFFICE_PENDING_FINANCE' && !canFinance && <p className="text-slate-600">Waiting for Finance Manager to prioritize payment.</p>}
-      {flow.status === 'OFFICE_ON_QUEUE' && <p className="text-slate-600">Queued by Finance Manager{flow.financePriorityAt ? ` on ${new Date(flow.financePriorityAt).toLocaleString()}` : ''}. Visible to executive management.</p>}
+      {flow.status === 'OFFICE_ON_QUEUE' && !canCashier && <p className="text-slate-600">Queued by Finance Manager{flow.financePriorityAt ? ` on ${new Date(flow.financePriorityAt).toLocaleString()}` : ''}. Awaiting Finance Manager release.</p>}
       {flow.status === 'OFFICE_READY_FOR_CASHIER' && !canCashier && <p className="text-slate-600">Finance Manager prioritized this request. Waiting for Cashier payment confirmation.</p>}
     </div>
   );

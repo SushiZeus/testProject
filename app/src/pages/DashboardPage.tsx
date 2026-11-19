@@ -1027,27 +1027,41 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     ];
     files.forEach((file) => {
       if (user.role === 'finance_manager' || user.role === 'cashier') {
-        const permitInvoices = (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt);
-        permitInvoices.forEach((permit) => tasks.push({
-          id: `permit-payment-${file.id}-${permit.id}`,
-          title: `Permit payment · ${file.fileNumber}`,
-          fileId: file.id,
-          fileNumber: file.fileNumber,
-          description: `${permit.name} invoice · Confirm payment`,
-          status: 'WAITING FOR PERMIT PAYMENT',
-          route: 'files/:id',
-          createdAt: permit.invoiceUploadedAt || file.updatedAt,
-        }));
+        (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
+          const status = permit.paymentFlow?.status || 'OFFICE_PENDING_FINANCE';
+          const assigned = user.role === 'finance_manager'
+            ? ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(status)
+            : ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(status);
+          if (!assigned) return;
+          tasks.push({
+            id: `permit-payment-${file.id}-${permit.id}`,
+            title: `Permit payment · ${file.fileNumber}`,
+            fileId: file.id,
+            fileNumber: file.fileNumber,
+            description: status === 'OFFICE_ON_QUEUE' && user.role === 'cashier' ? `${permit.name} · Queued; Finance Manager release required`
+              : status === 'OFFICE_READY_FOR_CASHIER' ? `${permit.name} · Confirm payment done`
+                : `${permit.name} invoice · Finance payment decision`,
+            status: status.replace(/_/g, ' '),
+            route: 'files/:id',
+            createdAt: permit.invoiceUploadedAt || file.updatedAt,
+          });
+        });
 
         // Older files store a single permit invoice directly on the shipment record.
-        if (!permitInvoices.length && file.permitInvoiceUrl && file.status === 'WAITING_FOR_PERMIT_PAYMENTS') {
+        const legacyStatus = file.permitPaymentFlow?.status || 'OFFICE_PENDING_FINANCE';
+        const legacyAssigned = user.role === 'finance_manager'
+          ? ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(legacyStatus)
+          : ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(legacyStatus);
+        if (!(file.requiredPermits || []).some((permit) => permit.invoiceUrl) && file.permitInvoiceUrl && file.status === 'WAITING_FOR_PERMIT_PAYMENTS' && legacyAssigned) {
           tasks.push({
             id: `permit-payment-${file.id}-legacy`,
             title: `Permit payment · ${file.fileNumber}`,
             fileId: file.id,
             fileNumber: file.fileNumber,
-            description: 'Permit invoice · Confirm payment',
-            status: 'WAITING FOR PERMIT PAYMENT',
+            description: legacyStatus === 'OFFICE_ON_QUEUE' && user.role === 'cashier' ? 'Permit invoice · Queued; Finance Manager release required'
+              : legacyStatus === 'OFFICE_READY_FOR_CASHIER' ? 'Permit invoice · Confirm payment done'
+                : 'Permit invoice · Finance payment decision',
+            status: legacyStatus.replace(/_/g, ' '),
             route: 'files/:id',
             createdAt: file.updatedAt,
           });
@@ -1064,16 +1078,17 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           (['documentation_officer', 'declarant', 'contact_person'].includes(user.role) && assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
           (isOwner && flow.status === 'CLIENT_PROOF_SUBMITTED') ||
           (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
-          (user.role === 'finance_manager' && flow.status === 'OFFICE_PENDING_FINANCE') ||
-          (user.role === 'cashier' && flow.status === 'OFFICE_READY_FOR_CASHIER');
+          (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
+          (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(flow.status));
         if (!roleStage) return;
         const action = flow.status === 'PENDING_CONTACT_PERSON' ? 'Select payer'
           : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Share client payment proof'
             : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Acknowledge client payment'
               : flow.status === 'PENDING_DECLARATION_MANAGER' ? 'Review declaration request'
                 : flow.status === 'OFFICE_PENDING_COO' ? 'Review office payment'
-                  : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Prioritize payment'
-                    : 'Confirm payment';
+              : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Queue, pay, or approve for Cashier'
+                : flow.status === 'OFFICE_ON_QUEUE' ? (user.role === 'cashier' ? 'Queued · waiting for Finance release' : 'Queued · Finance can pay or approve for Cashier')
+                  : 'Confirm payment done';
         tasks.push({
           id: `${flowKey}-${file.id}`,
           title: `${label} payment · ${file.fileNumber}`,
@@ -1098,7 +1113,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           (user.role === 'operations_manager' && flow.status === 'OFFICE_PENDING_OPERATIONS') ||
           (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
           (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
-          (user.role === 'cashier' && flow.status === 'OFFICE_READY_FOR_CASHIER');
+          (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(flow.status));
         if (!assignedStage) return;
         tasks.push({
           id: `charge-${label}-${file.id}`,
@@ -1108,8 +1123,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           description: flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
             : flow.status === 'OFFICE_PENDING_COO' ? 'COO review'
               : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Finance payment prioritization'
-                : flow.status === 'OFFICE_ON_QUEUE' ? 'Finance payment queue'
-                  : 'Cashier payment confirmation',
+                : flow.status === 'OFFICE_ON_QUEUE' ? (user.role === 'cashier' ? 'Queued · awaiting Finance Manager release' : 'Queue · Finance Manager decision required')
+                  : flow.status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation' : 'Finance payment decision',
           status: flow.status.replace(/_/g, ' '),
           route: 'files/:id',
           createdAt: file.updatedAt,

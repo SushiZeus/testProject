@@ -42,7 +42,7 @@ import { useFileStore } from '@/store/fileStore';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useDocumentStore } from '@/store/documentStore';
-import type { ShipmentFile, ShipmentPermitRequirement, User, CargoVerificationForm, VerificationAnswer } from '@/types';
+import type { ShipmentFile, User, CargoVerificationForm, VerificationAnswer } from '@/types';
 import type { AppRoute } from '@/App';
 import { mockUsers, getOperationClerkWorkload } from '@/data/mockData';
 import { toast } from 'sonner';
@@ -50,6 +50,7 @@ import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
+import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 import { createPdfFile } from '@/utils/createPdfFile';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
@@ -840,29 +841,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     });
     updateFileStatus(file.id, file.status, user.id, { requiredPermits });
     toast.success(`${permit.name} permit uploaded for review`);
-  };
-
-  const handleRequiredPermitPaid = (file: ShipmentFile, permitId: string) => {
-    if (!user || !['finance_manager', 'cashier'].includes(user.role)) return;
-    const requiredPermits: ShipmentPermitRequirement[] = (file.requiredPermits || []).map((permit) => permit.id === permitId
-      ? { ...permit, paidAt: new Date(), paidBy: user.id }
-      : permit);
-    const invoicePermits = requiredPermits.filter((permit) => !!permit.invoiceUrl);
-    const allInvoicePaymentsConfirmed = invoicePermits.length > 0 && invoicePermits.every((permit) => !!permit.paidAt);
-    updateFileStatus(file.id, allInvoicePaymentsConfirmed && file.status === 'WAITING_FOR_PERMIT_PAYMENTS' ? 'PERMIT_PAYMENTS_DONE' : file.status, user.id, {
-      requiredPermits,
-      ...(allInvoicePaymentsConfirmed ? { permitPaymentsDoneAt: new Date() } : {}),
-    });
-    const permitsClerk = mockUsers.find((candidate) => candidate.id === file.assignedPermitsClerkId && candidate.isActive);
-    if (permitsClerk) addNotification({
-      userId: permitsClerk.id,
-      title: 'Permit Payment Confirmed',
-      message: `Permit invoice payment was confirmed for file ${file.fileNumber}`,
-      type: 'success',
-      fileId: file.id,
-      link: `/files/${file.id}`,
-    });
-    toast.success(`Payment confirmed for ${requiredPermits.find((permit) => permit.id === permitId)?.name}`);
   };
 
   const handleRequiredPermitAvailability = (file: ShipmentFile, permitId: string, available: boolean) => {
@@ -1710,7 +1688,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           View/download invoice
                                         </a>
                                       )}
-                                      {permit.invoiceUrl && !permit.paidAt && <Badge className="bg-amber-100 text-amber-700">Waiting for Finance/Cashier payment acknowledgement</Badge>}
+                                      {permit.invoiceUrl && !permit.paidAt && <Badge className={permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-700'}>{permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'Queued · Finance Manager action' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'Approved for Cashier' : 'Waiting for Finance Manager'}</Badge>}
                                       {permit.invoiceUrl && permit.paidAt && <Badge className="bg-green-100 text-green-700">✓ Payment acknowledged</Badge>}
                                       {permit.permitAvailable === false && permit.paidAt && !permit.permitUrl && (
                                         <Input
@@ -1757,21 +1735,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                   )}
                                 </div>
                               )}
-                              {(user?.role === 'finance_manager' || user?.role === 'cashier') && !!file.requiredPermits?.some((permit) => !!permit.invoiceUrl && !permit.paidAt) && (
-                                <div className="w-full basis-full rounded-lg border border-blue-200 bg-blue-50 p-3 space-y-2">
-                                  <p className="font-semibold text-blue-900">Permit invoice payment acknowledgement</p>
-                                  {file.requiredPermits.filter((permit) => !!permit.invoiceUrl).map((permit) => (
-                                    <div key={permit.id} className="flex flex-wrap items-center gap-2">
-                                      <span className="text-sm">{permit.name}</span>
-                                      {!permit.paidAt ? (
-                                        <Button size="sm" onClick={() => handleRequiredPermitPaid(file, permit.id)}>
-                                          <CheckCircle className="w-3 h-3 mr-1" /> Confirm Paid
-                                        </Button>
-                                      ) : <Badge className="bg-green-100 text-green-700">✓ Paid</Badge>}
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
+                              {(user?.role === 'finance_manager' || user?.role === 'cashier') && <div className="w-full basis-full"><PermitPaymentPanel file={file} /></div>}
                               {file.cargoVerificationDocumentUrl && (
                                 <a href={file.cargoVerificationDocumentUrl} download={`Cargo-Verification-${file.fileNumber}.pdf`} className="text-sm text-blue-700 underline">
                                   Download Verification Form
@@ -1822,25 +1786,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                     </Button>
                                   )}
                                 </>
-                              )}
-
-                              {/* PERMITS PAID Button - Only Finance Manager and Cashier can confirm */}
-                              {(user?.role === 'finance_manager' || user?.role === 'cashier') &&
-                               file.status === 'WAITING_FOR_PERMIT_PAYMENTS' && (
-                                <Button
-                                  size="sm"
-                                  onClick={() => {
-                                    if (!user) return;
-                                    updateFileStatus(file.id, 'PERMIT_PAYMENTS_DONE', user.id, {
-                                      permitPaymentsDoneAt: new Date()
-                                    });
-                                    toast.success('Permit payment confirmed - Ready to upload permits');
-                                  }}
-                                  className="bg-blue-600 hover:bg-blue-700 text-white"
-                                >
-                                  <CheckCircle className="w-4 h-4 mr-1" />
-                                  CONFIRM PAYMENT
-                                </Button>
                               )}
 
                               {/* PERMITS DONE Button - Visible to all for status tracking */}
