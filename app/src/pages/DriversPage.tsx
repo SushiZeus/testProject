@@ -111,7 +111,7 @@ interface DriversPageProps {
 }
 
 export function DriversPage({ navigate }: DriversPageProps) {
-  const { user, canManipulateDriversModule, canViewDriversModule, isExecutive } = useAuthStore();
+  const { user, canManipulateDriversModule, canViewDriversModule } = useAuthStore();
   const { files, assignDriver } = useFileStore();
   const { addNotification } = useNotificationStore();
 
@@ -122,7 +122,6 @@ export function DriversPage({ navigate }: DriversPageProps) {
   const drivers = mockUsers.filter((u: User) => u.role === 'driver');
   const canManipulate = canManipulateDriversModule();
   const canView = canViewDriversModule();
-  const isUserExecutive = isExecutive();
 
   // Files that need driver assignment
   const filesNeedingDrivers = files.filter((f: ShipmentFile) => 
@@ -265,28 +264,6 @@ export function DriversPage({ navigate }: DriversPageProps) {
           </CardContent>
         </Card>
       </div>
-
-      {!canManipulate && user && (
-        <Card className="bg-gradient-to-r from-orange-50 to-blue-50 border-orange-200">
-          <CardContent className="p-4">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 bg-orange-300 rounded-full flex items-center justify-center flex-shrink-0">
-                <Truck className="w-4 h-4 text-slate-800" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-800">
-                  {isUserExecutive ? 'Executive View' : 'View-Only Access'} - Drivers Module
-                </h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  You have read-only access to view driver statistics and assignments. 
-                  Only the HR Manager can assign drivers and manage driver operations. 
-                  You can view all driver activities and file assignments.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {canManipulate && (
         <div>

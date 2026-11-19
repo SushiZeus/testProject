@@ -1,7 +1,7 @@
 import { useState, useRef } from 'react';
 import {
   FileText, Eye, CheckCircle, Clock, Truck, Package,
-  Upload, Send, Download, X, AlertCircle,
+  Upload, Send, Download, X,
 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -528,14 +528,6 @@ export function QuotationsPage({ navigate: _navigate }: QuotationsPageProps) {
                 />
               </div>
 
-              {/* Info box */}
-              <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-800">
-                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                <p>
-                  After uploading, you'll be able to send this quotation to the Finance Department
-                  for Proforma Invoice preparation.
-                </p>
-              </div>
             </div>
 
             <DialogFooter className="gap-2">

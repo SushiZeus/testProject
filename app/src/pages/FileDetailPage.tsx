@@ -141,7 +141,7 @@ interface FileDetailPageProps {
 }
 
 export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
-  const { user, isExecutive } = useAuthStore();
+  const { user } = useAuthStore();
   const { getFileById, getActivityLogs, addComment, addDocument } = useFileStore();
   const { getDocuments } = useDocumentStore();
   const { markFileNotificationsAsRead } = useNotificationStore();
@@ -220,7 +220,6 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
     { user: file.assignedDriver || (file.assignedDriverId ? getUserById(file.assignedDriverId) : undefined), role: 'Driver' },
   ].filter((assignment) => assignment.user) : [];
 
-  const isUserExecutive = isExecutive();
 
   if (!file) {
     return (
@@ -343,26 +342,6 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
           </div>
         </CardContent>
       </Card>
-
-      {isUserExecutive && (
-        <Card className="bg-gradient-to-r from-orange-50 to-blue-50 border-orange-200">
-          <CardContent className="p-4">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 bg-orange-300 rounded-full flex items-center justify-center flex-shrink-0">
-                <UserIcon className="w-4 h-4 text-slate-800" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-800">Executive View Mode</h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  You have read-only access to view file statistics and data from all departments. 
-                  You can add comments to the timeline but cannot perform operational actions like 
-                  assigning staff, uploading documents, or changing file status.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {file.taxDocumentUrl && <DeclarationPaymentPanel file={file} kind="TAX" />}

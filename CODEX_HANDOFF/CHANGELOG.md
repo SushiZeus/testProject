@@ -1,5 +1,12 @@
 # Project change log
 
+## 2026-11-19 · Remove informational and view-only banners
+
+- Removed the executive/read-only information cards from file details and department pages.
+- Removed the static permit instructions and other standalone informational callouts from File Opening and Quotations; kept the required permit controls and workflow statuses.
+- Saved the two provided screenshots in `CODEX_HANDOFF/incoming/` and registered them as UI references.
+- Verification: TypeScript project check and Vite production build passed. Local app only; no Netlify deployment.
+
 ## 2026-11-19 · Enforce COO review for permit fund requests
 
 - Restricted permit and shipping-line petty-cash requests to Operations Manager approval first, COO approval second, then Finance Manager processing.

@@ -133,7 +133,7 @@ interface DeclarationPageProps {
 }
 
 export function DeclarationPage({ navigate }: DeclarationPageProps) {
-  const { user, hasPermission, isExecutive, canManipulateDeclarationModule } = useAuthStore();
+  const { user, hasPermission, canManipulateDeclarationModule } = useAuthStore();
   const { files, assignDeclarant, updateFileStatus } = useFileStore();
   const { getDocuments } = useDocumentStore();
   const { addNotification } = useNotificationStore();
@@ -170,7 +170,6 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
   });
 
   const declarants = mockUsers.filter((u: User) => u.role === 'declarant');
-  const isUserExecutive = isExecutive();
   const canManipulate = canManipulateDeclarationModule();
 
   // Only show CLEARANCE files in declaration module
@@ -676,28 +675,6 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
           </Card>
         )}
       </div>
-
-      {!canManipulate && user && user.role !== 'declarant' && (
-        <Card className="bg-gradient-to-r from-orange-50 to-blue-50 border-orange-200">
-          <CardContent className="p-4">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 bg-orange-300 rounded-full flex items-center justify-center flex-shrink-0">
-                <UserCheck className="w-4 h-4 text-slate-800" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-800">
-                  {isUserExecutive ? 'Executive View' : 'View-Only Access'} - Declaration Department
-                </h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  You have read-only access to view declaration statistics and file data. 
-                  Only the Declaration Manager can assign declarants, process declarations, and perform operational tasks. 
-                  You can view all files and add comments to file timelines.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       {user?.role === 'declaration_manager' && canManipulate && (
         <div>

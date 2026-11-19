@@ -136,7 +136,7 @@ interface OperationsPageProps {
 }
 
 export function OperationsPage({ navigate }: OperationsPageProps) {
-  const { user, hasPermission, isExecutive, canManipulateOperationsModule } = useAuthStore();
+  const { user, hasPermission, canManipulateOperationsModule } = useAuthStore();
   const { files, assignOperationClerk, updateFileStatus, addDocument } = useFileStore();
   const { createRequest } = usePettyCashStore();
   const { addNotification } = useNotificationStore();
@@ -209,7 +209,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   const [verificationForm, setVerificationForm] = useState<CargoVerificationForm>(emptyVerificationForm());
 
   const operationClerks = mockUsers.filter((u: User) => u.role === 'operation_clerk');
-  const isUserExecutive = isExecutive();
   const canManipulate = canManipulateOperationsModule();
   const fileHasDocument = (file: ShipmentFile, matches: string[]) =>
     file.documents.some((document) => matches.some((match) => document.documentName.toLowerCase().includes(match)));
@@ -1287,28 +1286,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         )}
       </div>
 
-      {!canManipulate && user && user.role !== 'operation_clerk' && (
-        <Card className="bg-gradient-to-r from-orange-50 to-blue-50 border-orange-200">
-          <CardContent className="p-4">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 bg-orange-300 rounded-full flex items-center justify-center flex-shrink-0">
-                <Package className="w-4 h-4 text-slate-800" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-800">
-                  {isUserExecutive ? 'Executive View' : 'View-Only Access'} - Operations Department
-                </h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  You have read-only access to view operations statistics and file data.
-                  Only the Operations Manager can assign operation clerks, process operations, and perform operational tasks.
-                  You can view all files and add comments to file timelines.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
       {user?.role === 'operations_manager' && canManipulate && (
         <div>
           <h2 className="text-lg font-semibold text-gray-900 mb-4">Operation Clerk Workload</h2>
@@ -1647,11 +1624,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                               )}
 
                               {user?.role === 'permits_clerk' && !!file.requiredPermits?.length && (
-                                <div className="w-full basis-full rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-3">
-                                  <div>
-                                    <p className="font-semibold text-amber-900">Required permits</p>
-                                    <p className="text-sm text-amber-800">Choose whether each permit is available. If available, upload or review it and approve it. If unavailable, upload its invoice; Finance/Cashier confirms payment before permit upload is enabled.</p>
-                                  </div>
+                                <div className="w-full basis-full rounded-lg p-3 space-y-3">
                                   {file.requiredPermits.map((permit) => (
                                     <div key={permit.id} className="flex flex-wrap items-center gap-2 rounded-md border bg-white p-3">
                                       <span className="min-w-24 font-medium">{permit.name}</span>

@@ -6,7 +6,6 @@ import {
   FileText,
   Filter,
   Search,
-  User as UserIcon,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -179,27 +178,6 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
           </CardContent>
         </Card>
       </div>
-
-      {user?.role !== 'delivery_clerk' && (
-        <Card className="bg-gradient-to-r from-orange-50 to-blue-50 border-orange-200">
-          <CardContent className="p-4">
-            <div className="flex items-start gap-3">
-              <div className="w-8 h-8 bg-orange-300 rounded-full flex items-center justify-center flex-shrink-0">
-                <UserIcon className="w-4 h-4 text-slate-800" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-slate-800">
-                  View-Only Access - Delivery Module
-                </h3>
-                <p className="text-sm text-slate-600 mt-1">
-                  You have read-only access to view delivery information.
-                  Only the Delivery Clerk can request drivers and manage deliveries.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
 
       <Card>
         <CardHeader>

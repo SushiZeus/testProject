@@ -861,13 +861,6 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             <span className="text-xs text-gray-500 block mt-1">Transport service only</span>
           </button>
         </div>
-        {serviceType !== 'CLEARANCE' && (
-          <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg">
-            <p className="text-sm text-amber-800">
-              <strong>Note:</strong> This file will be routed to the Commercial Department instead of Declaration.
-            </p>
-          </div>
-        )}
       </div>
 
       <Separator />
@@ -1157,16 +1150,6 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       <div className="space-y-6">
         <div>
           <Label className="text-base font-medium">Authorization Letters</Label>
-          <p className="text-sm text-gray-500 mt-1">
-            Upload required authorization letters for {transportMode} shipment
-          </p>
-          <div className="mt-3 p-3 bg-blue-50 border border-blue-200 rounded-lg">
-            <p className="text-sm text-blue-700">
-              {transportMode === 'AIR' && 'For AIR shipments, you need: Swissport, Customs, and TBS Authorization Letters (3 letters required)'}
-              {transportMode === 'SEA' && 'For SEA shipments, you need: Shipping Line, Customs, and TBS Authorization Letters (3 letters required)'}
-              {(transportMode === 'ROAD' || transportMode === 'RAIL') && 'For ROAD/RAIL shipments, you need: Customs and TBS Authorization Letters (2 letters required)'}
-            </p>
-          </div>
         </div>
 
         <div className="space-y-4">
