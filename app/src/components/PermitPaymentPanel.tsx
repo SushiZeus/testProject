@@ -18,15 +18,20 @@ interface PermitPaymentPanelProps {
 
 export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
   const { user } = useAuthStore();
-  const { updateFileStatus } = useFileStore();
-  const { uploadDocument } = useDocumentStore();
+  const { updateFileStatus, addDocument } = useFileStore();
+  const { uploadDocument, getDocuments, updateDocument } = useDocumentStore();
   const { addNotification } = useNotificationStore();
   const [proofFiles, setProofFiles] = useState<Record<string, File | null>>({});
+  const [permitFiles, setPermitFiles] = useState<Record<string, File | null>>({});
   const canFinance = user?.role === 'finance_manager';
   const canCashier = user?.role === 'cashier';
   const permits = (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl);
   const hasLegacyInvoice = !!file.permitInvoiceUrl && !permits.length;
-  if (!permits.length && !hasLegacyInvoice) return null;
+  const permitRequirements = file.requiredPermits || [];
+  if (!permits.length && !hasLegacyInvoice && !permitRequirements.length) return null;
+  const paymentConfirmed = (permit: ShipmentPermitRequirement) => !!permit.paidAt || permit.paymentFlow?.status === 'PAID';
+  const permitUploadAllowed = (permit: ShipmentPermitRequirement) => permit.permitAvailable === true ||
+    (permit.permitAvailable === false && !!permit.invoiceUrl && paymentConfirmed(permit));
 
   const notifyRole = (role: 'finance_manager' | 'cashier', title: string, message: string) => {
     mockUsers.filter((candidate) => candidate.role === role && candidate.isActive).forEach((recipient) => addNotification({
@@ -52,6 +57,70 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     description: `${permitName} permit payment proof for ${file.fileNumber}`,
     visibility: 'public',
   }, user!.id);
+
+  const uploadIssuedPermit = async (permit: ShipmentPermitRequirement) => {
+    if (!user || user.role !== 'permits_clerk') return;
+    const permitFile = permitFiles[permit.id];
+    if (!permitFile) return toast.error(`Select the ${permit.name} permit PDF first`);
+    if (!permitUploadAllowed(permit)) return toast.error('Payment must be confirmed before uploading this permit');
+    if (permitFile.type !== 'application/pdf' && !permitFile.name.toLowerCase().endsWith('.pdf')) return toast.error('Please upload the issued permit as a PDF file');
+    try {
+      const safeName = `${permit.name.replace(/[\\/:*?"<>|]/g, '-').trim() || 'Permit'}.pdf`;
+      const namedPdf = new File([permitFile], safeName, { type: 'application/pdf' });
+      const document = await uploadDocument({
+        file: namedPdf,
+        category: 'shipment',
+        subCategory: permit.name,
+        description: `Issued ${permit.name} permit for file ${file.fileNumber}`,
+        tags: [file.fileNumber, 'permit', permit.name],
+        relatedFileId: file.id,
+        visibility: 'role_specific',
+      }, user.id);
+      addDocument(file.id, {
+        id: document.id,
+        fileId: file.id,
+        documentType: 'other',
+        documentName: document.originalName,
+        fileUrl: document.fileUrl,
+        uploadedBy: user.id,
+        uploadedAt: new Date(),
+      });
+      const requiredPermits: ShipmentPermitRequirement[] = permitRequirements.map((item) => item.id === permit.id
+        ? { ...item, permitAvailable: item.permitAvailable ?? true, permitUrl: document.fileUrl, permitDocumentId: document.id, permitApprovedAt: undefined, permitApprovedBy: undefined }
+        : item);
+      updateFileStatus(file.id, file.status, user.id, { requiredPermits });
+      setPermitFiles((current) => ({ ...current, [permit.id]: null }));
+      toast.success(`${permit.name} permit uploaded. Approve it to move the file to Operations.`);
+    } catch {
+      toast.error('Could not save the permit. Please try again.');
+    }
+  };
+
+  const approveIssuedPermit = (permit: ShipmentPermitRequirement) => {
+    if (!user || user.role !== 'permits_clerk') return;
+    if (!permit.permitUrl) return toast.error('Upload the permit document before approving it');
+    if (permit.permitAvailable === false && (!permit.invoiceUrl || !paymentConfirmed(permit))) return toast.error('Payment must be confirmed before approving this permit');
+    const linkedDocument = (permit.permitDocumentId && getDocuments().find((document) => document.id === permit.permitDocumentId))
+      || getDocuments().find((document) => document.relatedFileId === file.id && document.originalName === `${permit.name}.pdf`);
+    if (linkedDocument) updateDocument(linkedDocument.id, { visibility: 'public', allowedRoles: ['administrator', 'documentation_officer', 'declaration_manager', 'declarant', 'permits_clerk', 'operations_manager', 'operation_clerk', 'finance_manager', 'cashier', 'coo', 'commercial_manager', 'managing_director'] });
+    const requiredPermits: ShipmentPermitRequirement[] = permitRequirements.map((item) => item.id === permit.id
+      ? { ...item, permitApprovedAt: new Date(), permitApprovedBy: user.id }
+      : item);
+    const allApproved = requiredPermits.length > 0 && requiredPermits.every((item) => !!item.permitUrl && !!item.permitApprovedAt && (item.permitAvailable !== false || (!!item.invoiceUrl && paymentConfirmed(item))));
+    updateFileStatus(file.id, allApproved ? 'PERMITS_DONE' : file.status, user.id, {
+      requiredPermits,
+      ...(allApproved ? { permitsDoneAt: new Date(), assignedPermitsClerkId: user.id } : {}),
+    });
+    if (allApproved) mockUsers.filter((candidate) => candidate.role === 'operations_manager' && candidate.isActive).forEach((recipient) => addNotification({
+      userId: recipient.id,
+      title: 'Permits approved · Ready for Operations',
+      message: `All required permits for file ${file.fileNumber} are uploaded and approved. Operations can proceed.`,
+      type: 'success',
+      fileId: file.id,
+      link: `/files/${file.id}`,
+    }));
+    toast.success(allApproved ? 'All permits approved; file can proceed to Operations' : `${permit.name} approved`);
+  };
 
   const actOnPermit = async (permitId: string | undefined, action: 'queue' | 'paid' | 'cashier' | 'proof') => {
     if (!user || (!canFinance && !canCashier)) return;
@@ -120,6 +189,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
 
   const renderInvoice = (permitId: string | undefined, name: string, invoiceUrl: string, flow?: ShipmentChargePaymentFlow, paidAt?: Date) => {
     const key = permitId || 'legacy';
+    const permit = permitId ? permitRequirements.find((item) => item.id === permitId) : undefined;
     const paymentFlow = (flow || (permitId ? undefined : file.permitPaymentFlow) || {}) as ShipmentChargePaymentFlow;
     const status = paymentFlow.status || (paidAt || (!permitId && file.status === 'PERMIT_PAYMENTS_DONE') ? 'PAID' : 'OFFICE_PENDING_FINANCE');
     const paid = status === 'PAID' || !!paidAt;
@@ -136,6 +206,14 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
           <Badge className={paid ? 'bg-green-100 text-green-800' : status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}>{paid ? 'PAID' : status === 'OFFICE_ON_QUEUE' ? 'QUEUED · FINANCE MANAGER ACTION REQUIRED' : status === 'OFFICE_READY_FOR_CASHIER' ? 'APPROVED FOR CASHIER' : 'PENDING FINANCE MANAGER'}</Badge>
         </div>
         {!!proofLinks.length && <div className="flex flex-wrap gap-2">{proofLinks.map((url, index) => <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-2 rounded border border-emerald-200 bg-white px-3 py-2 text-sm font-medium text-emerald-800"><Receipt className="h-4 w-4" />View {index === 0 ? 'payment proof' : 'additional proof'}</a>)}</div>}
+        {permit && user?.role === 'permits_clerk' && (
+          <div className="space-y-2 border-t pt-3">
+            {permit.permitUrl && <a href={permit.permitUrl} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">View uploaded {permit.name} permit</a>}
+            {!permit.permitUrl && permitUploadAllowed(permit) && <><Label>Upload issued {permit.name} permit (PDF)</Label><input type="file" accept="application/pdf,.pdf" onChange={(event) => setPermitFiles((current) => ({ ...current, [key]: event.target.files?.[0] || null }))} /><Button size="sm" disabled={!permitFiles[key]} onClick={() => void uploadIssuedPermit(permit)}>Upload {permit.name} permit</Button></>}
+            {permit.permitUrl && !permit.permitApprovedAt && <Button size="sm" onClick={() => approveIssuedPermit(permit)}>Approve {permit.name} for Operations</Button>}
+            {permit.permitApprovedAt && <Badge className="bg-green-100 text-green-800">Approved for Operations</Badge>}
+          </div>
+        )}
         {financeCanDecide && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFiles((current) => ({ ...current, [key]: event.target.files?.[0] || null }))} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void actOnPermit(permitId, 'queue')}>Queue for payments</Button><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => void actOnPermit(permitId, 'paid')}>Paid</Button><Button size="sm" onClick={() => void actOnPermit(permitId, 'cashier')}>Approved for cashier</Button></div></div>}
         {canCashier && status === 'OFFICE_ON_QUEUE' && <p className="text-sm text-amber-800">Visible to Cashier; payment is disabled until Finance Manager releases this request.</p>}
         {cashierCanPay && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFiles((current) => ({ ...current, [key]: event.target.files?.[0] || null }))} /><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => void actOnPermit(permitId, 'paid')}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment done</Button></div>}
@@ -146,10 +224,18 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
 
   return (
     <Card className="border-blue-200">
-      <CardHeader><CardTitle>Permit Payment Queue</CardTitle><CardDescription>Finance Manager can queue, pay, or release each permit invoice to Cashier. Cashier can pay only after release.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Permit Payments &amp; Documents</CardTitle><CardDescription>Finance Manager can queue, pay, or release each permit invoice to Cashier. Once paid, the Permits Clerk can upload and approve issued permits for Operations.</CardDescription></CardHeader>
       <CardContent className="space-y-3">
         {permits.map((permit) => renderInvoice(permit.id, permit.name, permit.invoiceUrl!, permit.paymentFlow, permit.paidAt))}
         {hasLegacyInvoice && renderInvoice(undefined, 'Permit', file.permitInvoiceUrl!, file.permitPaymentFlow)}
+        {user?.role === 'permits_clerk' && permitRequirements.filter((permit) => !permit.invoiceUrl).map((permit) => (
+          <div key={permit.id} className="space-y-3 rounded-md border bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium">{permit.name} permit</span>{permit.permitApprovedAt ? <Badge className="bg-green-100 text-green-800">Approved for Operations</Badge> : permit.permitUrl ? <Badge className="bg-blue-100 text-blue-800">Uploaded · approval required</Badge> : <Badge variant="secondary">{permit.permitAvailable ? 'Available · upload required' : 'Awaiting payment or availability selection'}</Badge>}</div>
+            {permit.permitUrl && <a href={permit.permitUrl} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">View {permit.name} permit</a>}
+            {!permit.permitUrl && permitUploadAllowed(permit) && <div className="space-y-2"><Label>Upload issued {permit.name} permit (PDF)</Label><input type="file" accept="application/pdf,.pdf" onChange={(event) => setPermitFiles((current) => ({ ...current, [permit.id]: event.target.files?.[0] || null }))} /><Button size="sm" disabled={!permitFiles[permit.id]} onClick={() => void uploadIssuedPermit(permit)}>Upload {permit.name} permit</Button></div>}
+            {permit.permitUrl && !permit.permitApprovedAt && <Button size="sm" onClick={() => approveIssuedPermit(permit)}>Approve {permit.name} for Operations</Button>}
+          </div>
+        ))}
       </CardContent>
     </Card>
   );

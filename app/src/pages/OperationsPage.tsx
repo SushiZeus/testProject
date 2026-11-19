@@ -233,8 +233,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   const hasPortChargesPayment = (file: ShipmentFile) => !!file.portChargesPaidAt || file.status === 'PORT_CHARGES_PAID';
   const hasCargoVerification = (file: ShipmentFile) =>
     !!file.cargoVerificationCompletedAt || !!file.cargoVerificationForm || !!file.cargoVerificationDocumentUrl;
+  const isPermitPaymentConfirmed = (permit: NonNullable<ShipmentFile['requiredPermits']>[number]) =>
+    !!permit.paidAt || permit.paymentFlow?.status === 'PAID';
   const permitsAreComplete = (file: Pick<ShipmentFile, 'requiredPermits' | 'permitsDoneAt' | 'status'>) =>
-    !file.requiredPermits?.length || !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.requiredPermits.every((permit) => !!permit.permitUrl && !!permit.permitApprovedAt && (permit.permitAvailable !== false || (!!permit.invoiceUrl && !!permit.paidAt)));
+    !file.requiredPermits?.length || !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.requiredPermits.every((permit) => !!permit.permitUrl && !!permit.permitApprovedAt && (permit.permitAvailable !== false || (!!permit.invoiceUrl && isPermitPaymentConfirmed(permit))));
   const hasPendingPermits = (file: Pick<ShipmentFile, 'requiredPermits' | 'permitsDoneAt' | 'status'>) => !!file.requiredPermits?.length && !permitsAreComplete(file);
   const canConfirmShipmentChargePayment = (file: ShipmentFile) =>
     user?.role === 'finance_manager' || user?.role === 'cashier' || user?.role === 'operations_manager' ||
@@ -802,7 +804,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     }
     const permit = (file.requiredPermits || []).find((item) => item.id === permitId);
     if (!permit) return;
-    if (permit.permitAvailable === false && permit.invoiceUrl && !permit.paidAt) {
+    if (permit.permitAvailable === false && permit.invoiceUrl && !isPermitPaymentConfirmed(permit)) {
       toast.error('The permit invoice must be paid before uploading the issued permit');
       return;
     }
@@ -864,7 +866,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       toast.error('Upload or open the permit document before approving it');
       return;
     }
-    if (permit.permitAvailable === false && (!permit.invoiceUrl || !permit.paidAt)) {
+    if (permit.permitAvailable === false && (!permit.invoiceUrl || !isPermitPaymentConfirmed(permit))) {
       toast.error('Finance/Cashier must acknowledge payment before this permit can be approved');
       return;
     }
@@ -877,7 +879,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       ? { ...item, permitApprovedAt: new Date(), permitApprovedBy: user.id }
       : item);
     const allApproved = requiredPermits.length > 0 && requiredPermits.every((item) =>
-      !!item.permitUrl && !!item.permitApprovedAt && (item.permitAvailable !== false || (!!item.invoiceUrl && !!item.paidAt))
+      !!item.permitUrl && !!item.permitApprovedAt && (item.permitAvailable !== false || (!!item.invoiceUrl && isPermitPaymentConfirmed(item)))
     );
     updateFileStatus(file.id, allApproved ? 'PERMITS_DONE' : file.status, user.id, {
       requiredPermits,
@@ -1688,9 +1690,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           View/download invoice
                                         </a>
                                       )}
-                                      {permit.invoiceUrl && !permit.paidAt && <Badge className={permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-700'}>{permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'Queued · Finance Manager action' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'Approved for Cashier' : 'Waiting for Finance Manager'}</Badge>}
-                                      {permit.invoiceUrl && permit.paidAt && <Badge className="bg-green-100 text-green-700">✓ Payment acknowledged</Badge>}
-                                      {permit.permitAvailable === false && permit.paidAt && !permit.permitUrl && (
+                                      {permit.invoiceUrl && !isPermitPaymentConfirmed(permit) && <Badge className={permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-700'}>{permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'Queued · Finance Manager action' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'Approved for Cashier' : 'Waiting for Finance Manager'}</Badge>}
+                                      {permit.invoiceUrl && isPermitPaymentConfirmed(permit) && <Badge className="bg-green-100 text-green-700">✓ Payment confirmed · Upload permit</Badge>}
+                                      {permit.permitAvailable === false && isPermitPaymentConfirmed(permit) && !permit.permitUrl && (
                                         <Input
                                           type="file"
                                           accept="application/pdf,.pdf"
