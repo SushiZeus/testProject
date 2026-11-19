@@ -284,11 +284,11 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
   };
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] flex">
+    <div className="flex min-h-screen w-full min-w-0 bg-[#f8fafc]">
       {/* Sidebar - Desktop */}
       <aside
         className={cn(
-          'fixed left-0 top-0 h-full bg-slate-800 text-white transition-all duration-300 z-40 hidden lg:block',
+          'fixed left-0 top-0 z-40 hidden h-full bg-slate-800 text-white transition-all duration-300 xl:block',
           sidebarOpen ? 'w-72' : 'w-20'
         )}
       >
@@ -388,7 +388,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       {/* Mobile Sidebar Overlay */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
+          className="fixed inset-0 z-40 bg-black/50 xl:hidden"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
@@ -396,13 +396,13 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       {/* Sidebar - Mobile */}
       <aside
         className={cn(
-          'fixed left-0 top-0 h-full bg-slate-800 text-white transition-all duration-300 z-50 lg:hidden',
+          'fixed left-0 top-0 z-50 h-full max-w-[calc(100vw-2rem)] bg-slate-800 text-white transition-all duration-300 xl:hidden',
           mobileMenuOpen ? 'w-72 translate-x-0' : 'w-72 -translate-x-full'
         )}
       >
         <div className="h-24 flex items-center justify-between gap-3 px-4 border-b border-orange-200/60 bg-gradient-to-br from-slate-50 to-orange-50 text-slate-800">
           <BrandLogo className="flex-1 min-w-0" />
-          <button onClick={() => setMobileMenuOpen(false)}>
+          <button onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation menu" className="shrink-0 rounded-lg p-2 hover:bg-slate-100">
             <X className="w-6 h-6" />
           </button>
         </div>
@@ -482,31 +482,32 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       {/* Main Content */}
       <main
         className={cn(
-          'flex-1 transition-all duration-300',
-          sidebarOpen ? 'lg:ml-72' : 'lg:ml-20'
+          'min-w-0 flex-1 transition-all duration-300',
+          sidebarOpen ? 'xl:ml-72' : 'xl:ml-20'
         )}
       >
         {/* Header */}
-        <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 lg:px-8 sticky top-0 z-30">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-gray-200 bg-white px-2 sm:px-4 xl:px-8">
           {/* Left: Mobile Menu + Search */}
-          <div className="flex items-center gap-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 hover:bg-gray-100 rounded-lg"
+              className="shrink-0 rounded-lg p-2 hover:bg-gray-100 xl:hidden"
+              aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="hidden md:flex items-center gap-2 bg-gray-100 rounded-lg px-3 py-2">
+            <div className="hidden min-w-0 max-w-full items-center gap-2 rounded-lg bg-gray-100 px-3 py-2 md:flex">
               <Search className="w-4 h-4 text-gray-400" />
               <Input
                 placeholder="Search files..."
-                className="border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 h-6 w-64"
+                className="h-6 w-40 border-0 bg-transparent focus-visible:ring-0 focus-visible:ring-offset-0 lg:w-64"
               />
             </div>
           </div>
 
           {/* Right: Notifications + User */}
-          <div className="flex items-center gap-4">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-3">
             {/* Notifications */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -519,7 +520,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                   )}
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-80">
+              <DropdownMenuContent align="end" className="w-[min(20rem,calc(100vw-1rem))]">
                 <DropdownMenuLabel className="flex items-center justify-between">
                   <span>Notifications</span>
                   {unreadCount > 0 && (
@@ -618,7 +619,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
         </header>
 
         {/* Page Content */}
-        <div className="p-3 sm:p-4 md:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+        <div className="mx-auto w-full min-w-0 max-w-7xl p-3 sm:p-4 md:p-6 xl:p-8">
           {children}
         </div>
       </main>

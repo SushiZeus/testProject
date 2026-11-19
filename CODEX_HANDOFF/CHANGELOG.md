@@ -1,5 +1,13 @@
 # Project change log
 
+## 2026-11-19 · Responsive ERP layout improvements
+
+- Fixed the Declaration Manager workload cards to wrap long names/emails and use two-column tablet layouts, expanding to three cards only when the available workspace is wide enough. Preserved three readable workload metrics per card.
+- Kept navigation drawer-based until the workspace is wide enough for a permanent sidebar; added `min-w-0` sizing to shared shell/cards, horizontally scrollable tab strips, touch-friendly table scrollers, and viewport-bounded scrollable dialogs. Added reduced-motion support.
+- Preserved the provided screenshot at `incoming/responsive.png` as the layout reference.
+- Verification: TypeScript project check and Vite production build passed. In the local browser, checked phone (390px), tablet landscape (1024px), and default desktop layouts; document width stayed within viewport at each tested size. Existing stale Browserslist, mixed-import, and large-bundle warnings remain; no test suite run.
+- Runtime: local ERP only; no Netlify deployment.
+
 ## 2026-11-19 · Deduplicated declaration handoff statuses
 
 - Canonicalized singular/plural legacy Permit statuses and legacy Port/Swissport payment aliases before building file status badges, preventing duplicate labels with conflicting colors. Declaration completion now writes the canonical `WAITING_FOR_PERMITS` status.

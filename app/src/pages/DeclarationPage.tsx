@@ -66,20 +66,21 @@ function WorkloadCard({ declarant, workload, onAssign }: WorkloadCardProps) {
   return (
     <Card className="hover:shadow-md transition-shadow">
       <CardContent className="p-4">
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-100">
               <span className="text-lg font-bold text-blue-600">
                 {declarant.name.split(' ').map(n => n[0]).join('')}
               </span>
             </div>
-            <div>
-              <p className="font-semibold">{declarant.name}</p>
-              <p className="text-sm text-gray-500">{declarant.email}</p>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold" title={declarant.name}>{declarant.name}</p>
+              <p className="break-all text-sm text-gray-500">{declarant.email}</p>
             </div>
           </div>
           <Badge
             className={cn(
+              'shrink-0',
               utilization > 80 ? 'bg-red-100 text-red-700' :
               utilization > 50 ? 'bg-amber-100 text-amber-700' :
               'bg-green-100 text-green-700'
@@ -98,7 +99,7 @@ function WorkloadCard({ declarant, workload, onAssign }: WorkloadCardProps) {
             <Progress value={utilization} className="h-2" />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-center">
+          <div className="grid grid-cols-3 gap-2 text-center">
             <div className="bg-gray-50 rounded-lg p-2">
               <p className="text-lg font-bold">{workload.totalAssigned}</p>
               <p className="text-xs text-gray-500">Total</p>
@@ -701,7 +702,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       {user?.role === 'declaration_manager' && canManipulate && (
         <div>
           <h2 className="text-lg font-semibold text-gray-900 mb-4">Declarant Workload</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-3">
             {declarants.map((declarant: User) => (
               <WorkloadCard
                 key={declarant.id}
