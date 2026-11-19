@@ -45,6 +45,9 @@ import { cn } from '@/lib/utils';
 import { resetPettyCashData } from '@/utils/resetPettyCash';
 import { LoansPage } from '@/pages/LoansPage';
 
+const requiresOperationsAndCooApproval = (request: PettyCashRequest) =>
+  request.requester?.role === 'permits_clerk' || request.requester?.role === 'shipping_line_clerk';
+
 interface PettyCashPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
   fileId?: string; // Pre-selected file ID from navigation
@@ -223,8 +226,11 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       return true;
     }
     
-    // COO - all pending requests (not just COO approval stage)
+    // COO may see general pending requests, but operations fund requests require manager approval first.
     if (user.role === 'coo') {
+      if (requiresOperationsAndCooApproval(r)) {
+        return r.status === 'PENDING_COO_APPROVAL' && r.requestedBy !== user.id;
+      }
       const isPending = r.status === 'PENDING_HR_APPROVAL' ||
         r.status === 'PENDING_MANAGER_APPROVAL' ||
         r.status === 'PENDING_DECLARATION_MANAGER_APPROVAL' ||
@@ -232,8 +238,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       return isPending && r.requestedBy !== user.id;
     }
     
-    // Finance Manager - all pending requests (not just finance stage)
+    // Keep existing finance review for other requests, but require COO approval for operations requests.
     if (user.role === 'finance_manager') {
+      // Operations department requests must finish COO review before Finance can act.
+      if (requiresOperationsAndCooApproval(r)) return false;
       const isPending = r.status === 'PENDING_HR_APPROVAL' ||
         r.status === 'PENDING_MANAGER_APPROVAL' ||
         r.status === 'PENDING_DECLARATION_MANAGER_APPROVAL' ||
@@ -403,6 +411,21 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
   const handleAction = () => {
     if (!selectedRequest || !user) return;
 
+    if (requiresOperationsAndCooApproval(selectedRequest)) {
+      const canReviewAtThisStage = actionType === 'approve' || actionType === 'reject'
+        ? (user.role === 'operations_manager' && selectedRequest.status === 'PENDING_MANAGER_APPROVAL') ||
+          (user.role === 'coo' && selectedRequest.status === 'PENDING_COO_APPROVAL')
+        : actionType === 'process'
+          ? (user.role === 'finance_manager' && ['APPROVED_BY_COO', 'ON_QUEUE'].includes(selectedRequest.status)) ||
+            (user.role === 'cashier' && selectedRequest.status === 'PENDING_PAYMENT')
+          : false;
+
+      if (!canReviewAtThisStage) {
+        toast.error('This request must be approved by the Operations Manager and COO before Finance can process it.');
+        return;
+      }
+    }
+
     const newStatus: Record<string, Record<string, PettyCashStatus>> = {
       approve: {
         PENDING_HR_APPROVAL: 'PENDING_COO_APPROVAL',
@@ -495,6 +518,16 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
           });
         }
 
+        if (actionType === 'approve' && status === 'APPROVED_BY_COO' && requiresOperationsAndCooApproval(selectedRequest)) {
+          addNotification({
+            userId: '11',
+            title: 'Petty Cash Request Ready for Finance',
+            message: `Request ${selectedRequest.requestNumber} has passed Operations Manager and COO approval and is ready for Finance Manager review`,
+            type: 'info',
+            link: '/petty-cash',
+          });
+        }
+
         // Notify requester
         addNotification({
           userId: selectedRequest.requestedBy,
@@ -576,6 +609,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
 
   const handleFinanceWaiting = (request: PettyCashRequest) => {
     if (!user || user.role !== 'finance_manager') return;
+    if (requiresOperationsAndCooApproval(request) && !['APPROVED_BY_COO', 'ON_QUEUE'].includes(request.status)) {
+      toast.error('This request needs Operations Manager and COO approval before Finance review.');
+      return;
+    }
     
     updateStatus(request.id, 'ON_QUEUE', {
       financeManagerId: user.id,
@@ -594,6 +631,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
 
   const handleFinanceApproved = (request: PettyCashRequest) => {
     if (!user || user.role !== 'finance_manager') return;
+    if (requiresOperationsAndCooApproval(request) && !['APPROVED_BY_COO', 'ON_QUEUE'].includes(request.status)) {
+      toast.error('This request needs Operations Manager and COO approval before Finance review.');
+      return;
+    }
     
     updateStatus(request.id, 'PENDING_PAYMENT', {
       financeManagerId: user.id,

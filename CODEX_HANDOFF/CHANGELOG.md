@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-19 · Enforce COO review for permit fund requests
+
+- Restricted permit and shipping-line petty-cash requests to Operations Manager approval first, COO approval second, then Finance Manager processing.
+- Hid these requests from COO before the Operations Manager approves and from Finance until the COO approves; added matching action guards and a Finance notification after COO approval.
+- Verification: TypeScript project check and Vite production build passed. No Netlify deployment.
+
 ## 2026-11-19 · Restrict HR and file-opening modules
 
 - Removed Payroll navigation and blocked its routes for every role.
