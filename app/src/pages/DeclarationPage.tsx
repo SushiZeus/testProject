@@ -788,7 +788,14 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                         <tr key={file.id} className="border-b hover:bg-gray-50 transition-colors">
                           <td className="py-4 px-4">
                             <div>
-                              <p className="font-mono font-medium text-blue-600">{file.fileNumber}</p>
+                              <button
+                                type="button"
+                                onClick={() => navigate('files/:id', { id: file.id })}
+                                aria-label={`Open shipment file ${file.fileNumber}`}
+                                className="font-mono font-medium text-blue-600 hover:text-blue-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 rounded-sm"
+                              >
+                                {file.fileNumber}
+                              </button>
                               <p className="text-sm text-gray-500">{file.shipmentType}</p>
                             </div>
                           </td>

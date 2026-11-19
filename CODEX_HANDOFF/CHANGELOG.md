@@ -1,5 +1,10 @@
 # Project change log
 
+## 2026-11-19 · Shipment number opens full file details
+
+- Made the shipment file number in the Declaration file table a keyboard-accessible button that opens the same full File Details page used by Dashboard file tiles.
+- Verification: opened the local ERP at `http://127.0.0.1:5179/`, selected a shipment number, and confirmed the details view displayed file status, progress, shipment details, assignments, and arrival dates. No test suite run; no deployment.
+
 ## 2026-11-19 · Persistent Python interpreter
 
 - Configured PyCharm project/module SDK to the local `.venv` using the IDE environment tool; saved SDK configuration under `.idea/`.
