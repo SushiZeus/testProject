@@ -136,6 +136,7 @@ export type FileStatus =
   | 'WAITING_FOR_WHARFAGE_PAYMENT' // NEW: When wharfage docs uploaded but payment not confirmed (SEA only)
   | 'TAXES_PAID'
   | 'READY_FOR_OPERATIONS'
+  | 'MOVED_TO_OPERATIONS'
   | 'WAITING_FOR_RELEASE_ORDER' // NEW: After file assigned to operations, waiting for release order
   | 'RECEIVED_BY_CLERK'
   | 'CLERK_WORKING_ON_FILE'

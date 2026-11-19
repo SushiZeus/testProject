@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-19 · Show operations handoff and simplify dashboard
+
+- Added a `MOVED TO OPERATIONS` milestone to shipment status displays after declaration completion while preserving active statuses such as `WAITING FOR PERMITS`.
+- Styled the handoff milestone distinctly, removed the Dashboard's `Workflow Overview` progress card, and expanded Recent Files to fill the space for non-administrator roles.
+- Kept the change local to the ERP; no Netlify deployment.
+
 ## 2026-11-19 · Responsive ERP layout improvements
 
 - Fixed the Declaration Manager workload cards to wrap long names/emails and use two-column tablet layouts, expanding to three cards only when the available workspace is wide enough. Preserved three readable workload metrics per card.

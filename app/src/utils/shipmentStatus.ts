@@ -12,6 +12,7 @@ type ShipmentStatusFields = Pick<
   | 'wharfageDocumentUrl'
   | 'wharfagePaymentConfirmed'
   | 'wharfagePaymentFlow'
+  | 'declarationDoneAt'
   | 'portChargesUrl'
   | 'portChargesPaidAt'
   | 'swissportChargesUrl'
@@ -50,6 +51,41 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   const statuses = new Set<string>();
   const addStatus = (status: string) => statuses.add(normalizeStatus(status));
   addStatus(file.status);
+  const operationsStatuses = new Set([
+    'READY_FOR_OPERATIONS',
+    'WAITING_FOR_PERMIT',
+    'WAITING_FOR_PERMITS',
+    'PERMITS_DONE',
+    'WAITING_FOR_RELEASE_ORDER',
+    'RECEIVED_BY_CLERK',
+    'CLERK_WORKING_ON_FILE',
+    'SHIPMENT_UNDER_VERIFICATION',
+    'RELEASE_ORDER_UPLOADED',
+    'RELEASE_ORDER_RECEIVED',
+    'WAITING_FOR_DELIVERY_ORDER',
+    'PROCESSING_DELIVERY_ORDER',
+    'WAITING_FOR_DO_PAYMENT',
+    'DELIVERY_ORDER_PAYMENTS_DONE',
+    'DELIVERY_ORDER_SUBMITTED',
+    'DELIVERY_ORDER_READY',
+    'DELIVERY_ORDER_COLLECTED',
+    'PORT_CHARGES_PAID',
+    'SWISSPORT_CHARGES_PAID',
+    'CARGO_CLEARED',
+    'OPERATIONS_DONE',
+    'VERIFICATION_FORM_PENDING',
+    'VERIFICATION_FORM_COMPLETED',
+    'DRIVER_REQUESTED',
+    'DRIVER_ASSIGNED',
+    'DRIVER_COLLECTING_CARGO',
+    'CARGO_COLLECTED_FROM_ICD',
+    'CARGO_COLLECTED_FROM_AIRPORT',
+    'DELIVERED_TO_CLIENT',
+    'COMPLETED',
+  ]);
+  if (file.declarationDoneAt || operationsStatuses.has(file.status)) {
+    addStatus('MOVED_TO_OPERATIONS');
+  }
   const declarationPaymentStage = (status?: string) => {
     if (!status || status === 'PAID') return undefined;
     if (status === 'PENDING_DECLARATION_MANAGER') return 'PENDING DECLARATION MANAGER';

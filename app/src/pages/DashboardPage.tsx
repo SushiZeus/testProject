@@ -18,7 +18,6 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
 import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
 import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
@@ -1304,7 +1303,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:gap-8">
         {/* Recent Files */}
-        <div className="lg:col-span-2">
+        <div className={cn(user?.role === 'administrator' ? 'lg:col-span-2' : 'lg:col-span-3')}>
           <Card>
             <CardHeader className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
@@ -1337,41 +1336,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           </Card>
         </div>
 
-        {/* Sidebar */}
-        <div className="space-y-6">
-          {/* Workflow Status */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Workflow Overview</CardTitle>
-              <CardDescription>Current system status</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="text-gray-600">Pending Assignment</span>
-                  <span className="font-medium">{stats.waitingFiles} files</span>
-                </div>
-                <Progress value={(stats.waitingFiles / stats.totalFiles) * 100 || 0} className="h-2" />
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="text-gray-600">In Operations</span>
-                  <span className="font-medium">{stats.inProgressFiles} files</span>
-                </div>
-                <Progress value={(stats.inProgressFiles / stats.totalFiles) * 100 || 0} className="h-2" />
-              </div>
-              <div>
-                <div className="flex justify-between text-sm mb-2">
-                  <span className="text-gray-600">Completed</span>
-                  <span className="font-medium">{stats.completedFiles} files</span>
-                </div>
-                <Progress value={(stats.completedFiles / stats.totalFiles) * 100 || 0} className="h-2 bg-green-100" />
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* System Status - Only visible to administrators */}
-          {user?.role === 'administrator' && (
+        {/* System Status - Only visible to administrators */}
+        {user?.role === 'administrator' && (
+          <div className="space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle>System Status</CardTitle>
@@ -1393,8 +1360,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                 </div>
               </CardContent>
             </Card>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <Card>
