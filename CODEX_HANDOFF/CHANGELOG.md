@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-19 · Persistent Python interpreter
+
+- Configured PyCharm project/module SDK to the local `.venv` using the IDE environment tool; saved SDK configuration under `.idea/`.
+- Both existing Python script paths resolve to this environment. Python 3.15.2 starts and both scripts pass syntax parsing. Credential generator still requires the separately installed `python-docx` dependency; scripts were not executed.
+- Ignored local environments/bytecode and documented terminal usage in `PYTHON_ENVIRONMENT.md`. No application changes or deployment.
+
 ## 2026-11-18 · Shipment status, assignment, and assessment visibility
 
 - Show the shipment's current status alongside active parallel payment, permit, port/Swissport, and Delivery Order statuses in the Declaration file table, while keeping Swissport and Delivery Order statuses hidden from Permits Clerks.
