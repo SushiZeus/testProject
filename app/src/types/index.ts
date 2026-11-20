@@ -150,6 +150,7 @@ export type FileStatus =
   | 'TAXES_PAID'
   | 'READY_FOR_OPERATIONS'
   | 'MOVED_TO_OPERATIONS'
+  | 'MOVED_TO_DELIVERY'
   | 'WAITING_FOR_RELEASE_ORDER' // NEW: After file assigned to operations, waiting for release order
   | 'RECEIVED_BY_CLERK'
   | 'CLERK_WORKING_ON_FILE'

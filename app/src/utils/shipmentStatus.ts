@@ -101,7 +101,9 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     'DELIVERED_TO_CLIENT',
     'COMPLETED',
   ]);
-  if (file.status !== 'OPERATIONS_DONE' && (file.declarationDoneAt || operationsStatuses.has(file.status))) {
+  if (file.status === 'OPERATIONS_DONE') {
+    addStatus('MOVED_TO_DELIVERY');
+  } else if (file.declarationDoneAt || operationsStatuses.has(file.status)) {
     addStatus('MOVED_TO_OPERATIONS');
   }
   const declarationPaymentStage = (status?: string) => {

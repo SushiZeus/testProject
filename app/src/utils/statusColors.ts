@@ -12,6 +12,7 @@ export const statusColors: Record<FileStatus, string> = {
   TAXES_PAID: 'bg-green-100 text-green-700',
   READY_FOR_OPERATIONS: 'bg-blue-100 text-blue-700',
   MOVED_TO_OPERATIONS: 'bg-indigo-100 text-indigo-700',
+  MOVED_TO_DELIVERY: 'bg-indigo-100 text-indigo-700',
   WAITING_FOR_RELEASE_ORDER: 'bg-amber-100 text-amber-700',
   RECEIVED_BY_CLERK: 'bg-blue-100 text-blue-700',
   CLERK_WORKING_ON_FILE: 'bg-blue-100 text-blue-700',
