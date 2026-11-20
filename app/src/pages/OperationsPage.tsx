@@ -138,6 +138,15 @@ interface OperationsPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
 }
 
+const combinedDamageAnswer = (form?: CargoVerificationForm): VerificationAnswer => {
+  if (form?.q1_physicalDamage === 'YES' || form?.q6_internalDamage === 'YES') return 'YES';
+  if (form?.q1_physicalDamage === 'NO' && form?.q6_internalDamage === 'NO') return 'NO';
+  return form?.q1_physicalDamage || form?.q6_internalDamage || '';
+};
+
+const combinedDamageRemarks = (form?: CargoVerificationForm) =>
+  [form?.q1_remarks, form?.q6_remarks].filter(Boolean).join(' | ');
+
 export function OperationsPage({ navigate }: OperationsPageProps) {
   const { user, hasPermission, canManipulateOperationsModule } = useAuthStore();
   const { files, assignOperationClerk, updateFileStatus, addDocument } = useFileStore();
@@ -995,7 +1004,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     setSelectedFile(file);
     // Pre-fill from existing data if already partially filled
     if (file.cargoVerificationForm) {
-      setVerificationForm(file.cargoVerificationForm);
+      setVerificationForm({
+        ...file.cargoVerificationForm,
+        q1_physicalDamage: combinedDamageAnswer(file.cargoVerificationForm),
+        q1_remarks: combinedDamageRemarks(file.cargoVerificationForm),
+        q6_internalDamage: '',
+        q6_remarks: '',
+      });
     } else {
       setVerificationForm({
         station: '', verificationDate: new Date().toISOString().split('T')[0],
@@ -1022,8 +1037,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     // Validate all YES/NO questions are answered
     const questions: (keyof CargoVerificationForm)[] = [
       'q1_physicalDamage','q2_sealsIntact','q3_discrepancyQuantity',
-      'q4_sameItemsDeclared','q5_allPartsSeen','q6_internalDamage',
-      'q7_specialAttention','q10_samplesTaken',
+      'q4_sameItemsDeclared','q5_allPartsSeen','q7_specialAttention','q10_samplesTaken',
     ];
     const showContainerVerificationQuestions = selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL';
     if (showContainerVerificationQuestions) questions.splice(7, 0, 'q8_containerLocked', 'q9_sealFixed');
@@ -1042,6 +1056,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     const completedForm: CargoVerificationForm = {
       ...verificationForm,
+      q6_internalDamage: '', q6_remarks: '',
       ...(!showContainerVerificationQuestions ? {
         q8_containerLocked: '', q8_remarks: '', q9_sealFixed: '', q9_sealNumber: '', q9_remarks: '',
       } : {}),
@@ -1051,14 +1066,36 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     let verificationDocument;
     try {
+      const reportQuestionLabels: Record<string, string> = {
+        q1_physicalDamage: '1. Any damages internally/externally on the cargo?',
+        q1_remarks: 'Question 1 remarks',
+        q2_sealsIntact: '2. Are seals or packaging properly intact?',
+        q2_remarks: 'Question 2 remarks',
+        q3_discrepancyQuantity: '3. Discrepancies in cargo quantity or references?',
+        q3_remarks: 'Question 3 remarks',
+        q4_sameItemsDeclared: '4. Same items as declared in customs entry?',
+        q4_remarks: 'Question 4 remarks',
+        q5_allPartsSeen: '5. All parts seen (spare parts, logo)?',
+        q5_remarks: 'Question 5 remarks',
+        q7_specialAttention: '6. Do goods need special attention (packaging)?',
+        q7_remarks: 'Question 6 remarks',
+        q8_containerLocked: '7. Was container locked after verification?',
+        q8_remarks: 'Question 7 remarks',
+        q9_sealFixed: '8. Was seal fixed to container?',
+        q9_sealNumber: 'Question 8 seal number',
+        q9_remarks: 'Question 8 remarks',
+        q10_samplesTaken: `${showContainerVerificationQuestions ? '9' : '7'}. Samples taken by officer?`,
+        q10_quantity: 'Samples quantity',
+        q10_remarks: 'Samples remarks',
+      };
       const reportLines = [
         'CARGO VERIFICATION FORM',
         `Shipment: ${selectedFile.fileNumber}`,
         `Completed: ${new Date().toLocaleString()}`,
         '',
         ...Object.entries(completedForm)
-          .filter(([field]) => showContainerVerificationQuestions || !field.startsWith('q8_') && !field.startsWith('q9_'))
-          .map(([field, value]) => `${field.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')}: ${String(value ?? '')}`),
+          .filter(([field]) => !field.startsWith('q6_') && (showContainerVerificationQuestions || !field.startsWith('q8_') && !field.startsWith('q9_')))
+          .map(([field, value]) => `${reportQuestionLabels[field] || field.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')}: ${String(value ?? '')}`),
       ];
       const reportFile = createPdfFile(`Cargo-Verification-${selectedFile.fileNumber}.pdf`, reportLines);
       verificationDocument = await uploadDocument({
@@ -1174,16 +1211,15 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       </tr>
     </thead>
     <tbody>
-      <tr><td class="sn">1</td><td>Physical damage to the external part</td><td>${yn(form?.q1_physicalDamage||'')}</td><td>${form?.q1_remarks||''}</td></tr>
+      <tr><td class="sn">1</td><td>Any damages internally/externally on the cargo?</td><td>${yn(combinedDamageAnswer(form))}</td><td>${combinedDamageRemarks(form)}</td></tr>
       <tr><td class="sn">2</td><td>Are seals or packaging properly intact?</td><td>${yn(form?.q2_sealsIntact||'')}</td><td>${form?.q2_remarks||''}</td></tr>
       <tr><td class="sn">3</td><td>Discrepancies in cargo quantity or references?</td><td>${yn(form?.q3_discrepancyQuantity||'')}</td><td>${form?.q3_remarks||''}</td></tr>
       <tr><td class="sn">4</td><td>Same items as declared in the customs entry</td><td>${yn(form?.q4_sameItemsDeclared||'')}</td><td>${form?.q4_remarks||''}</td></tr>
       <tr><td class="sn">5</td><td>All parts seen (spare parts, logo)</td><td>${yn(form?.q5_allPartsSeen||'')}</td><td>${form?.q5_remarks||''}</td></tr>
-      <tr><td class="sn">6</td><td>Internal damage to the goods</td><td>${yn(form?.q6_internalDamage||'')}</td><td>${form?.q6_remarks||''}</td></tr>
-      <tr><td class="sn">7</td><td>Do goods need any special attention e.g packaging?</td><td>${yn(form?.q7_specialAttention||'')}</td><td>${form?.q7_remarks||''}</td></tr>
-      ${file.transportMode !== 'AIR' && file.seaFreightType !== 'LCL' ? `<tr><td class="sn">8</td><td>Was the container locked after verification?</td><td>${yn(form?.q8_containerLocked||'')}</td><td>${form?.q8_remarks||''}</td></tr>
-      <tr><td class="sn">9</td><td>Was the seal fixed to the container?<br><small>(State the seal number)</small></td><td>${yn(form?.q9_sealFixed||'')}<br><small>Seal No: ${form?.q9_sealNumber||''}</small></td><td>${form?.q9_remarks||''}</td></tr>` : ''}
-      <tr><td class="sn">${showContainerVerificationQuestions ? '10' : '8'}</td><td>Samples taken by the officer?<br><small>(state the quantity)</small></td><td>${yn(form?.q10_samplesTaken||'')}<br><small>Qty: ${form?.q10_quantity||''}</small></td><td>${form?.q10_remarks||''}</td></tr>
+      <tr><td class="sn">6</td><td>Do goods need any special attention e.g packaging?</td><td>${yn(form?.q7_specialAttention||'')}</td><td>${form?.q7_remarks||''}</td></tr>
+      ${showContainerVerificationQuestions ? `<tr><td class="sn">7</td><td>Was the container locked after verification?</td><td>${yn(form?.q8_containerLocked||'')}</td><td>${form?.q8_remarks||''}</td></tr>
+      <tr><td class="sn">8</td><td>Was the seal fixed to the container?<br><small>(State the seal number)</small></td><td>${yn(form?.q9_sealFixed||'')}<br><small>Seal No: ${form?.q9_sealNumber||''}</small></td><td>${form?.q9_remarks||''}</td></tr>` : ''}
+      <tr><td class="sn">${showContainerVerificationQuestions ? '9' : '7'}</td><td>Samples taken by the officer?<br><small>(state the quantity)</small></td><td>${yn(form?.q10_samplesTaken||'')}<br><small>Qty: ${form?.q10_quantity||''}</small></td><td>${form?.q10_remarks||''}</td></tr>
     </tbody>
   </table>
 
@@ -2827,7 +2863,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
               {/* Question 1 */}
               <div className="space-y-2 border-b pb-3">
-                <Label>1. Physical damage to external part? *</Label>
+                <Label>1. Any damages internally/externally on the cargo? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q1" value="YES" checked={verificationForm.q1_physicalDamage === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q1_physicalDamage: e.target.value as VerificationAnswer })} />
@@ -2905,25 +2941,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                 <Input placeholder="Remarks" value={verificationForm.q5_remarks} onChange={(e) => setVerificationForm({ ...verificationForm, q5_remarks: e.target.value })} />
               </div>
 
-              {/* Question 6 */}
-              <div className="space-y-2 border-b pb-3">
-                <Label>6. Internal damage to goods? *</Label>
-                <div className="flex gap-4">
-                  <label className="flex items-center gap-2">
-                    <input type="radio" name="q6" value="YES" checked={verificationForm.q6_internalDamage === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q6_internalDamage: e.target.value as VerificationAnswer })} />
-                    <span>YES</span>
-                  </label>
-                  <label className="flex items-center gap-2">
-                    <input type="radio" name="q6" value="NO" checked={verificationForm.q6_internalDamage === 'NO'} onChange={(e) => setVerificationForm({ ...verificationForm, q6_internalDamage: e.target.value as VerificationAnswer })} />
-                    <span>NO</span>
-                  </label>
-                </div>
-                <Input placeholder="Remarks" value={verificationForm.q6_remarks} onChange={(e) => setVerificationForm({ ...verificationForm, q6_remarks: e.target.value })} />
-              </div>
-
               {/* Question 7 */}
               <div className="space-y-2 border-b pb-3">
-                <Label>7. Do goods need special attention (packaging)? *</Label>
+                <Label>6. Do goods need special attention (packaging)? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q7" value="YES" checked={verificationForm.q7_specialAttention === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q7_specialAttention: e.target.value as VerificationAnswer })} />
@@ -2939,7 +2959,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
               {/* Container-only questions are omitted for AIR and SEA LCL shipments. */}
               {selectedFile && selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL' && <div className="space-y-2 border-b pb-3">
-                <Label>8. Was container locked after verification? *</Label>
+                <Label>7. Was container locked after verification? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q8" value="YES" checked={verificationForm.q8_containerLocked === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q8_containerLocked: e.target.value as VerificationAnswer })} />
@@ -2954,7 +2974,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
               </div>}
 
               {selectedFile && selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL' && <div className="space-y-2 border-b pb-3">
-                <Label>9. Was seal fixed to container? *</Label>
+                <Label>8. Was seal fixed to container? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q9" value="YES" checked={verificationForm.q9_sealFixed === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q9_sealFixed: e.target.value as VerificationAnswer })} />
@@ -2969,9 +2989,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                 <Input placeholder="Remarks" value={verificationForm.q9_remarks} onChange={(e) => setVerificationForm({ ...verificationForm, q9_remarks: e.target.value })} />
               </div>}
 
-              {/* Question 10 */}
+              {/* Samples question follows the visible container-only questions. */}
               <div className="space-y-2">
-                <Label>{selectedFile?.transportMode === 'AIR' || selectedFile?.seaFreightType === 'LCL' ? '8' : '10'}. Samples taken by officer? *</Label>
+                <Label>{selectedFile && selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL' ? '9' : '7'}. Samples taken by officer? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q10" value="YES" checked={verificationForm.q10_samplesTaken === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q10_samplesTaken: e.target.value as VerificationAnswer })} />
