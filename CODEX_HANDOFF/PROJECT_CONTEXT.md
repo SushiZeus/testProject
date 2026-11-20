@@ -1,6 +1,6 @@
 # DOW ELEF ERP project context
 
-Last updated: 2026-11-16
+Last updated: 2026-11-20
 
 ## Project layout
 
@@ -18,7 +18,9 @@ The app is a React + TypeScript + Vite frontend. Its seeded/demo records and bro
 
 ## Local development and checks
 
-Run commands from `app/`:
+Preferred startup: double-click `START_ERP_LOCAL.bat` in the repository root. This uses the correct `app/` working directory, launches Vite on port 5179, and opens the local page. It uses `node.exe` directly, avoiding the PowerShell `npm.ps1` execution-policy issue. A saved PyCharm configuration is in `.idea/runConfigurations/ERP_Local.xml`.
+
+Run commands manually from `app/`:
 
 ```powershell
 node node_modules\vite\bin\vite.js --host 127.0.0.1 --port 5179 --strictPort
@@ -27,7 +29,7 @@ node node_modules\vite\bin\vite.js build
 node --test tests\storage.test.mjs
 ```
 
-The local preview used during the latest session was `http://127.0.0.1:5179/`. If the session process has ended, start it with the first command above. The development server supports hot reload.
+The local page is `http://127.0.0.1:5179/`. If the server process ends, use the root launcher or the saved PyCharm configuration. The development server supports hot reload.
 
 ## Operational workflow requirements captured from the user
 

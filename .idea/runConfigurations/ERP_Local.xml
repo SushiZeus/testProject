@@ -1,0 +1,14 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="ERP Local (Vite 5179)" type="js.build_tools.npm" factoryName="npm">
+    <package-json value="$PROJECT_DIR$/app/package.json" />
+    <command value="run" />
+    <scripts>
+      <script value="dev" />
+    </scripts>
+    <arguments value="-- --host 127.0.0.1 --port 5179 --strictPort" />
+    <node-interpreter value="project" />
+    <package-manager value="npm" />
+    <envs />
+    <method v="2" />
+  </configuration>
+</component>

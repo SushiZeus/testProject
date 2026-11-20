@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-20 · Persistent local ERP startup and Git checkpoint
+
+- Added `START_ERP_LOCAL.bat` to start the app from the correct folder on port 5179, avoid PowerShell's blocked `npm.ps1` shim, reuse an existing server, and open the local page. Added `LOCAL_ERP_STARTUP.md` with startup, shutdown, browser-storage, and Git-history notes.
+- Saved the PyCharm `ERP Local (Vite 5179)` configuration and updated project context so later sessions can restart the same local setup.
+- Runtime state remains in each browser profile's `localStorage`; Git tracks code and project notes, not browser records or uploaded runtime data. Local app only; no Netlify deployment.
+
 ## 2026-11-19 · Remove informational and view-only banners
 
 - Removed the executive/read-only information cards from file details and department pages.
