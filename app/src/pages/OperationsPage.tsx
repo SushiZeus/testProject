@@ -1048,14 +1048,16 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       } as Partial<ShipmentFile>
     );
 
-    // Notify delivery clerk - file ready for driver assignment
-    addNotification({
-      userId: '7', // Delivery Clerk
-      title: 'Operations Complete - Ready for Delivery',
-      message: `File ${file.fileNumber} operations complete and verified. Please request driver for delivery.`,
-      type: 'success',
-      fileId: file.id,
-      link: '/delivery',
+    // Notify active delivery clerks - the Operations Done status moves the file into their queue.
+    mockUsers.filter((candidate) => candidate.isActive && candidate.role === 'delivery_clerk').forEach((deliveryClerk) => {
+      addNotification({
+        userId: deliveryClerk.id,
+        title: 'Operations Complete - Ready for Delivery',
+        message: `File ${file.fileNumber} operations complete and verified. Please arrange delivery and request a driver.`,
+        type: 'success',
+        fileId: file.id,
+        link: '/delivery',
+      });
     });
 
     // Notify operations manager
@@ -1553,7 +1555,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                         </Button>
                                       )}
                                       {/* Show DO Document if received */}
-                                      {file.deliveryOrderDocumentUrl && (
+                                      {file.deliveryOrderDocumentUrl && !(hasReleaseOrder(file) && hasDeliveryOrder(file)) && (
                                         <div className="flex items-center gap-2">
                                           <Badge variant="secondary" className="bg-green-100 text-green-700 text-xs">
                                             DO Received

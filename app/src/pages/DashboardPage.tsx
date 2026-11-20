@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
+import { useDocumentStore } from '@/store/documentStore';
 import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
@@ -137,7 +138,8 @@ interface DashboardPageProps {
 
 export function DashboardPage({ navigate }: DashboardPageProps) {
   const { user } = useAuthStore();
-  const { files, activityLogs } = useFileStore();
+  const { files } = useFileStore();
+  const { getDocuments } = useDocumentStore();
   const { requests: pettyCashRequests } = usePettyCashStore();
 
   const [stats, setStats] = useState({
@@ -890,9 +892,22 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
   const dashboardFiles = user?.role === 'shipping_line_clerk'
     ? files.filter((file) => file.transportMode === 'SEA')
     : files;
-  const dashboardFileIds = new Set(dashboardFiles.map((file) => file.id));
-  const recentUploads = dashboardFiles
-    .flatMap((file) => file.documents.map((document) => ({ file, document })))
+  const ownFileUploads = dashboardFiles.flatMap((file) => file.documents
+    .filter((document) => document.uploadedBy === user?.id)
+    .map((document) => ({ file, document: { id: document.id, documentName: document.documentName, fileUrl: document.fileUrl, uploadedAt: document.uploadedAt } })));
+  const ownStoredUploads = getDocuments()
+    .filter((document) => document.uploadedBy === user?.id && !!document.relatedFileId)
+    .flatMap((document) => {
+      const file = dashboardFiles.find((candidate) => candidate.id === document.relatedFileId);
+      return file ? [{ file, document: { id: document.id, documentName: document.originalName, fileUrl: document.fileUrl, uploadedAt: document.uploadedAt } }] : [];
+    });
+  const recentUploadUrls = new Set<string>();
+  const recentUploads = [...ownFileUploads, ...ownStoredUploads]
+    .filter(({ document }) => {
+      if (recentUploadUrls.has(document.fileUrl)) return false;
+      recentUploadUrls.add(document.fileUrl);
+      return true;
+    })
     .sort((a, b) => new Date(b.document.uploadedAt).getTime() - new Date(a.document.uploadedAt).getTime())
     .slice(0, 8);
   const recentFiles = [...dashboardFiles]
@@ -916,11 +931,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     }
   });
   const statusOverview = [...filesByDisplayStatus.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  const recentMovements = activityLogs
-    .filter((log) => user?.role !== 'shipping_line_clerk' || (log.fileId && dashboardFileIds.has(log.fileId)))
-    .filter((log) => log.action !== 'COMMENT_ADDED' && !(hiddenForPermitsClerk(log.description) || hiddenForPermitsClerk(log.newStatus || '')))
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-    .slice(0, 10);
 
   const getQuickActions = () => {
     if (!user) return [];
@@ -1292,32 +1302,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         ) : <p className="text-sm text-gray-500">No shipment files are currently recorded.</p>}
       </section>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Recent File Movements</CardTitle>
-          <CardDescription>Status changes and workflow updates, newest first.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {recentMovements.length ? (
-            <div className="divide-y">
-              {recentMovements.map((movement) => {
-                const movementFile = files.find((file) => file.id === movement.fileId);
-                if (!movementFile) return null;
-                return (
-                  <button key={movement.id} type="button" className="flex w-full flex-wrap items-center justify-between gap-2 py-3 text-left hover:bg-slate-50" onClick={() => navigate('files/:id', { id: movementFile.id })}>
-                    <span className="min-w-0">
-                      <span className="mr-2 font-medium text-blue-700 underline underline-offset-2">{movementFile.fileNumber}</span>
-                      <span className="text-sm text-slate-600">{movement.description}</span>
-                    </span>
-                    <span className="shrink-0 text-xs text-slate-500">{new Date(movement.createdAt).toLocaleString()}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : <p className="text-sm text-slate-500">No file movements have been recorded yet.</p>}
-        </CardContent>
-      </Card>
-
       {canViewClerkWorkflowOverview && (
         <section aria-labelledby="clerk-workflow-overview-title" className="space-y-4">
           <div>
@@ -1531,16 +1515,13 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         )}
       </div>
 
-      <Card>
+      {recentUploads.length > 0 && <Card>
         <CardHeader>
           <CardTitle>Recent Uploads</CardTitle>
-          <CardDescription>Latest documents attached to shipment files</CardDescription>
+          <CardDescription>Your latest uploads attached to shipment files</CardDescription>
         </CardHeader>
         <CardContent>
-          {recentUploads.length === 0 ? (
-            <div className="py-8 text-center text-sm text-gray-500">No documents uploaded yet</div>
-          ) : (
-            <div className="divide-y">
+          <div className="divide-y">
               {recentUploads.map(({ file, document }) => (
                 <button
                   key={`${file.id}-${document.id}`}
@@ -1555,10 +1536,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                   <span className="shrink-0 text-xs text-gray-500">{new Date(document.uploadedAt).toLocaleString()}</span>
                 </button>
               ))}
-            </div>
-          )}
+          </div>
         </CardContent>
-      </Card>
+      </Card>}
     </div>
   );
 }

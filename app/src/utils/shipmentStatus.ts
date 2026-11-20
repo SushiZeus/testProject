@@ -101,7 +101,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     'DELIVERED_TO_CLIENT',
     'COMPLETED',
   ]);
-  if (file.declarationDoneAt || operationsStatuses.has(file.status)) {
+  if (file.status !== 'OPERATIONS_DONE' && (file.declarationDoneAt || operationsStatuses.has(file.status))) {
     addStatus('MOVED_TO_OPERATIONS');
   }
   const declarationPaymentStage = (status?: string) => {
@@ -166,7 +166,6 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
   }
 
-  addChargePaymentStatus('PORT CHARGES', file.portChargesPayment?.status);
   addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPayment?.status);
 
   return [...statuses];
