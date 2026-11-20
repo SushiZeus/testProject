@@ -1026,7 +1026,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     if (!verificationForm.verificationOfficer.trim()) { toast.error('Please enter the verification officer name'); return; }
     if (!verificationForm.officerName.trim()) { toast.error('Please enter your name in the signature section'); return; }
 
-    const showContainerVerificationQuestions = selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL';
     const completedForm: CargoVerificationForm = {
       ...verificationForm,
       ...(!showContainerVerificationQuestions ? {
