@@ -44,6 +44,8 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
   const canCashier = user?.role === 'cashier';
   const label = flow.status === 'PAID' || file[config.paidKey]
     ? 'PAID'
+    : flow.status === 'PENDING_CONTACT_PERSON'
+      ? 'PENDING · CONTACT PERSON'
     : flow.status === 'OFFICE_PENDING_OPERATIONS'
       ? 'PENDING · OPERATIONS MANAGER'
       : flow.status === 'OFFICE_PENDING_COO'
@@ -59,7 +61,9 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
                 : flow.status === 'REJECTED'
                   ? 'REQUEST REJECTED'
                   : 'PAYER NOT SELECTED';
-  const pendingAction = flow.status === 'OFFICE_PENDING_OPERATIONS'
+  const pendingAction = flow.status === 'PENDING_CONTACT_PERSON'
+    ? 'Next action: Contact Person selects the payer'
+    : flow.status === 'OFFICE_PENDING_OPERATIONS'
     ? 'Next approver: Operations Manager'
     : flow.status === 'OFFICE_PENDING_COO'
       ? 'Next approver: COO'
@@ -88,7 +92,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
     });
   };
 
-  const notifyRole = (role: 'finance_manager' | 'cashier', title: string, message: string) => {
+  const notifyRole = (role: 'finance_manager' | 'cashier' | 'operations_manager' | 'coo', title: string, message: string) => {
     mockUsers.filter((candidate) => candidate.role === role && candidate.isActive).forEach((recipient) => addNotification({
       userId: recipient.id, title, message, type: 'info', fileId: file.id, link: `/files/${file.id}`,
     }));
@@ -136,12 +140,12 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
     }
     if (stage === 'operations') {
       save({ ...flow, operationsComment: comment, operationsReviewedBy: user.id, operationsReviewedAt: new Date(), status: approve ? 'OFFICE_PENDING_COO' : 'REJECTED' });
-      if (approve) addNotification({ userId: '10', title: `${config.title} COO Review Required`, message: `Operations approved office payment for ${config.title} on file ${file.fileNumber}.`, type: 'info', fileId: file.id, link: `/files/${file.id}` });
+      if (approve) notifyRole('coo', `${config.title} COO Review Required`, `Operations approved office payment for ${config.title} on file ${file.fileNumber}.`);
       else if (file.contactPersonId) addNotification({ userId: file.contactPersonId, title: `${config.title} Request Rejected`, message: `Operations Manager rejected the office payment request for file ${file.fileNumber}: ${comment}`, type: 'warning', fileId: file.id, link: `/files/${file.id}` });
       setOperationsComment('');
     } else {
       save({ ...flow, cooComment: comment, cooReviewedBy: user.id, cooReviewedAt: new Date(), status: approve ? 'OFFICE_PENDING_FINANCE' : 'REJECTED' });
-      if (approve) addNotification({ userId: '11', title: `${config.title} Payment Required`, message: `COO approved office payment for ${config.title} on file ${file.fileNumber}. Finance should process payment.`, type: 'info', fileId: file.id, link: `/files/${file.id}` });
+      if (approve) notifyRole('finance_manager', `${config.title} Payment Required`, `COO approved office payment for ${config.title} on file ${file.fileNumber}. Finance should process payment.`);
       else if (file.contactPersonId) addNotification({ userId: file.contactPersonId, title: `${config.title} Request Rejected`, message: `COO rejected the office payment request for file ${file.fileNumber}: ${comment}`, type: 'warning', fileId: file.id, link: `/files/${file.id}` });
       setCooComment('');
     }
@@ -246,11 +250,11 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
           <label className="flex items-center gap-2"><input type="radio" name={`${file.id}-${chargeType}`} checked={flow.payer === 'CLIENT'} onChange={() => save({ ...flow, payer: 'CLIENT', status: 'CLIENT_PAYMENT_PENDING' })} /> Client pays</label>
           <label className="flex items-center gap-2"><input type="radio" name={`${file.id}-${chargeType}`} checked={flow.payer === 'OFFICE'} onChange={() => {
             save({ ...flow, payer: 'OFFICE', status: 'OFFICE_PENDING_OPERATIONS' });
-            addNotification({ userId: '5', title: `${config.title} Approval Required`, message: `Office payment requested for ${config.title} on file ${file.fileNumber}. Review the file and record a decision.`, type: 'info', fileId: file.id, link: '/operations' });
+            notifyRole('operations_manager', `${config.title} Approval Required`, `Office payment requested for ${config.title} on file ${file.fileNumber}. Review the file and record a decision.`);
           }} /> Office pays</label>
         </fieldset>
       )}
-      {!flow.payer && !isContactPerson && <p className="text-slate-600">Waiting for the file contact person to select who pays.</p>}
+      {flow.status === 'PENDING_CONTACT_PERSON' && !isContactPerson && <p className="text-slate-600">Waiting for the file contact person to select who pays.</p>}
 
       {flow.payer === 'CLIENT' && flow.status !== 'PAID' && isContactPerson && (
         <div className="space-y-2">

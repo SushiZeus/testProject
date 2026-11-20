@@ -25,6 +25,7 @@ export type ShipmentType = 'IMPORT' | 'EXPORT' | 'TRANSSHIPMENT' | 'TRANSIT';
 export type ShipmentChargeType = 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION';
 export type ShipmentChargePayer = 'CLIENT' | 'OFFICE';
 export type ShipmentChargePaymentStatus =
+  | 'PENDING_CONTACT_PERSON'
   | 'CLIENT_PAYMENT_PENDING'
   | 'OFFICE_PENDING_OPERATIONS'
   | 'OFFICE_PENDING_COO'
@@ -35,6 +36,8 @@ export type ShipmentChargePaymentStatus =
   | 'REJECTED';
 
 export interface ShipmentChargePaymentFlow {
+  requestedBy?: string;
+  requestedAt?: Date;
   payer?: ShipmentChargePayer;
   status?: ShipmentChargePaymentStatus;
   clientPaymentProofUrl?: string;
@@ -56,8 +59,8 @@ export interface ShipmentChargePaymentFlow {
 }
 
 export type DeclarationPaymentStatus =
-  | 'PENDING_DECLARATION_MANAGER'
   | 'PENDING_CONTACT_PERSON'
+  | 'PENDING_DECLARATION_MANAGER'
   | 'CLIENT_PAYMENT_PENDING'
   | 'CLIENT_PROOF_SUBMITTED'
   | 'OFFICE_PENDING_COO'

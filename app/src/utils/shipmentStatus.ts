@@ -45,6 +45,9 @@ export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus
   if (file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !file.swissportChargesPaidAt && file.status !== 'SWISSPORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
     return 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT';
   }
+  if (file.transportMode === 'AIR' && ['WAITING_FOR_DELIVERY_ORDER', 'PROCESSING_DELIVERY_ORDER', 'WAITING_FOR_DO_PAYMENT', 'DELIVERY_ORDER_PAYMENTS_DONE', 'WAITING_FOR_DELIVERY_ORDER_SUBMISSION', 'DELIVERY_ORDER_SUBMITTED', 'DELIVERY_ORDER_READY', 'DELIVERY_ORDER_COLLECTED'].includes(file.status)) {
+    return file.releaseOrderUrl ? 'RELEASE_ORDER_RECEIVED' : 'WAITING_FOR_RELEASE_ORDER';
+  }
   return file.status;
 }
 
@@ -58,7 +61,14 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   const normalizeStatus = (status: string) => statusAliases[status] || status;
   const statuses = new Set<string>();
   const addStatus = (status: string) => statuses.add(normalizeStatus(status));
-  addStatus(file.status);
+  const airSeaOnlyStatuses = new Set([
+    'WAITING_FOR_DELIVERY_ORDER', 'PROCESSING_DELIVERY_ORDER', 'WAITING_FOR_DO_PAYMENT',
+    'DELIVERY_ORDER_PAYMENTS_DONE', 'WAITING_FOR_DELIVERY_ORDER_SUBMISSION',
+    'DELIVERY_ORDER_SUBMITTED', 'DELIVERY_ORDER_READY', 'DELIVERY_ORDER_COLLECTED',
+  ]);
+  addStatus(file.transportMode === 'AIR' && airSeaOnlyStatuses.has(file.status)
+    ? file.releaseOrderUrl ? 'RELEASE_ORDER_RECEIVED' : 'WAITING_FOR_RELEASE_ORDER'
+    : file.status);
   const operationsStatuses = new Set([
     'READY_FOR_OPERATIONS',
     'WAITING_FOR_PERMIT',
@@ -109,6 +119,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   const chargePaymentStage = (status?: string) => {
     if (!status || status === 'PAID') return undefined;
     const stages: Record<string, string> = {
+      PENDING_CONTACT_PERSON: 'PENDING CONTACT PERSON',
       CLIENT_PAYMENT_PENDING: 'WAITING FOR CLIENT PAYMENT',
       OFFICE_PENDING_OPERATIONS: 'PENDING OPERATIONS MANAGER',
       OFFICE_PENDING_COO: 'PENDING COO',
@@ -148,17 +159,15 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   if (file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !file.swissportChargesPaidAt && file.status !== 'SWISSPORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
     addStatus('WAITING_FOR_SWISSPORT_CHARGES_PAYMENT');
   }
-  if (file.transportMode === 'SEA' && file.releaseOrderUrl && !file.deliveryOrderDocumentUrl) {
-    addStatus('WAITING_FOR_DELIVERY_ORDER');
-  }
-  if (file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING') {
-    addStatus('WAITING_FOR_DO_PAYMENT');
+  if (file.transportMode === 'SEA') {
+    if (file.releaseOrderUrl && !file.deliveryOrderDocumentUrl) addStatus('WAITING_FOR_DELIVERY_ORDER');
+    if (file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING') addStatus('WAITING_FOR_DO_PAYMENT');
+    addChargePaymentStatus('DELIVERY ORDER CHARGES', file.deliveryOrderChargesPayment?.status);
+    addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
   }
 
   addChargePaymentStatus('PORT CHARGES', file.portChargesPayment?.status);
   addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPayment?.status);
-  addChargePaymentStatus('DELIVERY ORDER CHARGES', file.deliveryOrderChargesPayment?.status);
-  addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
 
   return [...statuses];
 }
@@ -180,7 +189,8 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
     if (next) actions.push(`${title}: waiting for ${next}.`);
   };
   const chargeAction = (title: string, status?: string) => {
-    const next = status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person payment confirmation and proof'
+    const next = status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
+      : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person payment confirmation and proof'
       : status === 'REJECTED' ? 'Contact Person request resubmission after rejection'
       : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
         : status === 'OFFICE_PENDING_COO' ? 'COO approval'
@@ -195,8 +205,10 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
   declarationAction('Wharfage', file.wharfagePaymentFlow?.status);
   chargeAction('Port charges', file.portChargesPayment?.status);
   chargeAction('Swissport charges', file.swissportChargesPayment?.status);
-  chargeAction('Delivery Order charges', file.deliveryOrderChargesPayment?.status);
-  chargeAction('Delivery Order payment', file.deliveryOrderApplicationPayment?.status);
+  if (file.transportMode === 'SEA') {
+    chargeAction('Delivery Order charges', file.deliveryOrderChargesPayment?.status);
+    chargeAction('Delivery Order payment', file.deliveryOrderApplicationPayment?.status);
+  }
 
   if (actions.length) return actions;
   const fallback = file.status === 'WAITING_FOR_DECLARATION' ? 'Waiting for Declaration Manager to assign a declarant.'
@@ -207,7 +219,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
       : file.status === 'WAITING_FOR_PERMITS' || file.status === 'WAITING_FOR_PERMIT' ? 'Waiting for the Permits Clerk to provide the required permits.'
             : file.status === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ? 'Waiting for Port charges payment.'
               : file.status === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT' ? 'Waiting for Swissport charges payment.'
-                : file.status === 'WAITING_FOR_DELIVERY_ORDER' ? 'Waiting for the Shipping Line Clerk to provide the Delivery Order.'
+      : file.transportMode === 'SEA' && file.status === 'WAITING_FOR_DELIVERY_ORDER' ? 'Waiting for the Shipping Line Clerk to provide the Delivery Order.'
                   : file.status === 'WAITING_FOR_DO_PAYMENT' ? 'Waiting for Delivery Order payment confirmation.'
         : file.status === 'READY_FOR_OPERATIONS' ? 'Ready for Operations Manager to assign a clerk.'
           : file.status === 'SWISSPORT_CHARGES_PAID' ? 'Ready for delivery arrangements.'

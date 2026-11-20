@@ -62,8 +62,8 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     }));
   };
 
-  const notifyContact = (message: string, type: 'info' | 'warning' = 'info') => {
-    const contactIds = getDeclarationPaymentContactIds(file, flow.requestedBy);
+  const notifyContact = (message: string, type: 'info' | 'warning' = 'info', requestedBy = flow.requestedBy) => {
+    const contactIds = getDeclarationPaymentContactIds(file, requestedBy);
     if (!contactIds.length) return notifyRole('contact_person', message, type);
     contactIds.forEach((userId) => addNotification({
       userId,
@@ -87,13 +87,13 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const submitRequest = () => {
     if (!user || !isWorkOwner) return;
     const requestedAt = new Date();
-    const nextFlow: DeclarationPaymentFlow = { requestedBy: user.id, requestedAt, status: 'PENDING_DECLARATION_MANAGER' };
+    const nextFlow: DeclarationPaymentFlow = { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON' };
     saveFlow(nextFlow, isTax ? 'WAITING_FOR_TAX_PAYMENT' : 'WAITING_FOR_WHARFAGE_PAYMENT', {
       declarationWorkStartedBy: user.id,
       declarationWorkStartedAt: file.declarationWorkStartedAt || requestedAt,
     });
-    notifyRole('declaration_manager', `${title} payment approval is requested for file ${file.fileNumber}. Review the attached assessment and approve or reject it.`, 'warning');
-    toast.success(`${title} payment request sent to the Declaration Manager`);
+    notifyContact(`The Declaration Clerk has submitted the ${title.toLowerCase()} payment request for file ${file.fileNumber}. Select whether the client or office will pay.`, 'warning', user.id);
+    toast.success(`${title} payment request sent to the contact person`);
   };
 
   const managerDecision = (approve: boolean) => {
@@ -102,17 +102,20 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     if (!note) return toast.error('Add a comment before deciding');
     const nextFlow: DeclarationPaymentFlow = {
       ...flow,
-      status: approve ? 'PENDING_CONTACT_PERSON' : 'REJECTED',
+      status: approve ? (flow.payer === 'OFFICE' ? 'OFFICE_PENDING_COO' : 'CLIENT_PAYMENT_PENDING') : 'REJECTED',
       declarationManagerComment: note,
       declarationManagerReviewedBy: user.id,
       declarationManagerReviewedAt: new Date(),
       rejectedByRole: approve ? undefined : user.role,
     };
     saveFlow(nextFlow);
-    if (approve) notifyContact(`Declaration Manager approved the ${title.toLowerCase()} payment request for file ${file.fileNumber}. Select whether the client or office will pay.`, 'info');
+    if (approve && flow.payer === 'CLIENT') notifyContact(`Declaration Manager approved the ${title.toLowerCase()} request for file ${file.fileNumber}. Upload the client's payment proof when paid.`, 'info');
+    else if (approve) notifyRole('coo', `Declaration Manager approved the office ${title.toLowerCase()} payment request for file ${file.fileNumber}. Please review it.`, 'warning');
     else if (flow.requestedBy) addNotification({ userId: flow.requestedBy, title: `${title} payment request rejected`, message: `Declaration Manager rejected file ${file.fileNumber}: ${note}`, type: 'warning', fileId: file.id, link: `/files/${file.id}` });
     setComment('');
-    toast.success(approve ? 'Approved; sent to the contact person' : 'Payment request rejected');
+    toast.success(approve
+      ? flow.payer === 'OFFICE' ? 'Approved; sent to the COO' : 'Approved; returned to the contact person for payment proof'
+      : 'Payment request rejected');
   };
 
   const selectPayer = () => {
@@ -120,11 +123,11 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     const nextFlow: DeclarationPaymentFlow = {
       ...flow,
       payer: payerChoice,
-      status: payerChoice === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'OFFICE_PENDING_COO',
+      status: 'PENDING_DECLARATION_MANAGER',
     };
     saveFlow(nextFlow);
-    if (payerChoice === 'OFFICE') notifyRole('coo', `Office payment for ${title.toLowerCase()} on file ${file.fileNumber} needs your approval.`, 'warning');
-    toast.success(payerChoice === 'CLIENT' ? 'Client payment selected; upload its proof when paid' : 'Office payment sent to the COO');
+    notifyRole('declaration_manager', `The contact person selected ${payerChoice.toLowerCase()} payment for ${title.toLowerCase()} on file ${file.fileNumber}. Review and approve or reject the request.`, 'warning');
+    toast.success('Payer selection sent to the Declaration Manager');
   };
 
   const submitClientProof = async () => {
@@ -259,7 +262,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   };
   const pendingActionLabel: Record<string, string> = {
     PENDING_DECLARATION_MANAGER: 'Next approver: Declaration Manager',
-    PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Next approver: Documentation Officer' : 'Next approver: Assigned Declarant',
+    PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Next action: Documentation Officer selects payer' : 'Next action: Assigned Declarant selects payer',
     CLIENT_PAYMENT_PENDING: 'Next action: Client payment and proof submission',
     CLIENT_PROOF_SUBMITTED: 'Next action: Declaration clerk acknowledges the proof',
     OFFICE_PENDING_COO: 'Next approver: COO',
@@ -306,7 +309,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         <Button size="sm" onClick={submitRequest}><Send className="mr-2 h-4 w-4" />Submit for approval</Button>
       )}
       {status === 'PENDING_DECLARATION_MANAGER' && user?.role === 'declaration_manager' && (
-        <div className="space-y-2"><Label>Declaration Manager review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => managerDecision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => managerDecision(false)}>Reject</Button></div></div>
+        <div className="space-y-2"><Label>Declaration Manager review</Label><p className="text-slate-600">Contact person selected: {flow.payer === 'CLIENT' ? 'Client pays' : flow.payer === 'OFFICE' ? 'Office pays' : 'Payer not selected'}</p><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => managerDecision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => managerDecision(false)}>Reject</Button></div></div>
       )}
       {status === 'PENDING_CONTACT_PERSON' && isContact && (
         <div className="space-y-2"><p className="font-medium">Who will pay this charge?</p><label className="flex items-center gap-2"><input type="radio" name={`${file.id}-${kind}-payer`} checked={payerChoice === 'CLIENT'} onChange={() => setPayerChoice('CLIENT')} />Client pays</label><label className="flex items-center gap-2"><input type="radio" name={`${file.id}-${kind}-payer`} checked={payerChoice === 'OFFICE'} onChange={() => setPayerChoice('OFFICE')} />Office pays</label><Button size="sm" disabled={!payerChoice} onClick={selectPayer}>Continue</Button></div>

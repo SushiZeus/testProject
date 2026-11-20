@@ -226,6 +226,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     !!file.deliveryOrderPaidAt ||
     !!file.deliveryOrderApplicationPayment && file.deliveryOrderApplicationPayment.status === 'PAID';
   const canUploadPortCharges = (file: ShipmentFile) => hasDeliveryOrder(file) && hasDeliveryOrderPayment(file);
+  const canUploadAirReleaseOrder = (file: ShipmentFile) => file.transportMode !== 'AIR' || (!!file.taxPaymentConfirmed && !!file.swissportChargesPaidAt);
+  const airReleaseOrderBlockReason = (file: ShipmentFile) =>
+    !file.taxPaymentConfirmed ? 'Waiting for taxes to be paid' :
+    !file.swissportChargesPaidAt ? 'Waiting for Swissport charges to be paid' :
+    'Upload Release Order';
   const hasPortChargesRequestData = (file: ShipmentFile) => hasPortChargesRequest(file) || file.documents.some((document) => {
     const name = document.documentName.toLowerCase();
     return name.includes('port charge');
@@ -242,7 +247,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     user?.role === 'finance_manager' || user?.role === 'cashier' || user?.role === 'operations_manager' ||
     (user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id);
   const canMarkAirOperationsDone = (file: ShipmentFile) =>
-    !!file.releaseOrderUrl && hasSwissportChargesRequest(file) && !!file.swissportChargesPaidAt &&
+    !!file.taxPaymentConfirmed && !!file.releaseOrderUrl && hasSwissportChargesRequest(file) && !!file.swissportChargesPaidAt &&
     !!file.cargoVerificationCompletedAt && !!file.cargoVerificationForm &&
     (!file.requiredPermits?.length || !!file.permitsDoneAt);
   const canMarkSeaOperationsDone = (file: ShipmentFile) =>
@@ -259,6 +264,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     'Select to mark operations done';
   const airOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
+    !file.taxPaymentConfirmed ? 'Waiting for taxes to be paid' :
     !file.releaseOrderUrl ? 'Upload Release Order first' :
     !hasSwissportChargesRequest(file) ? 'Enter Swissport charges first' :
     !file.swissportChargesPaidAt ? 'Waiting for Swissport charges payment' :
@@ -267,6 +273,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
   const operationFiles = files.filter((f: ShipmentFile) =>
     f.status === 'READY_FOR_OPERATIONS' ||
+    f.status === 'TAXES_PAID' ||
     f.status === 'WAITING_FOR_PERMIT' ||
     f.status === 'WAITING_FOR_RELEASE_ORDER' ||
     f.status === 'RELEASE_ORDER_RECEIVED' ||
@@ -299,7 +306,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
   const filteredFiles = operationFiles.filter((file: ShipmentFile) => {
     if (activeTab === 'all') return true;
-    if (activeTab === 'ready') return file.status === 'READY_FOR_OPERATIONS' || file.status === 'WAITING_FOR_PERMIT' || file.status === 'PERMITS_DONE' || hasPendingPermits(file);
+    if (activeTab === 'ready') return file.status === 'READY_FOR_OPERATIONS' || file.status === 'TAXES_PAID' || file.status === 'WAITING_FOR_PERMIT' || file.status === 'PERMITS_DONE' || hasPendingPermits(file);
     if (activeTab === 'permits') return !!file.requiredPermits?.length || !!file.permitInvoiceUrl || !!file.permitDocumentUrl;
     if (activeTab === 'swissport') return file.transportMode === 'AIR' && file.status !== 'OPERATIONS_DONE' && (!!file.assignedOperationClerkId || hasSwissportChargesRequest(file));
     if (activeTab === 'delivery') return file.status === 'OPERATIONS_DONE' || file.status === 'SWISSPORT_CHARGES_PAID' || file.status === 'CARGO_CLEARED' || file.status === 'VERIFICATION_FORM_PENDING' || file.status === 'VERIFICATION_FORM_COMPLETED';
@@ -602,6 +609,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   const handleUploadReleaseOrder = () => {
     if (!selectedFile || !user) return;
 
+    if (!canUploadAirReleaseOrder(selectedFile)) {
+      toast.error(`Air Release Order cannot be uploaded yet. ${airReleaseOrderBlockReason(selectedFile)}.`);
+      return;
+    }
+
     if (!releaseOrderFile) {
       toast.error('Please select a release order file to upload');
       return;
@@ -609,7 +621,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     updateFileStatus(
       selectedFile.id,
-      'WAITING_FOR_DELIVERY_ORDER', // Await Delivery Order from Shipping Line
+      selectedFile.transportMode === 'SEA' ? 'WAITING_FOR_DELIVERY_ORDER' : 'RELEASE_ORDER_RECEIVED',
       user.id,
       {
         releaseOrderUrl: URL.createObjectURL(releaseOrderFile),
@@ -617,7 +629,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       }
     );
 
-    toast.success('Release order uploaded - Status: RELEASE ORDER RECEIVED');
+    toast.success(selectedFile.transportMode === 'SEA' ? 'Release order uploaded - waiting for Delivery Order' : 'Release Order uploaded');
     setReleaseOrderDialogOpen(false);
     setReleaseOrderFile(null);
     setSelectedFile(null);
@@ -656,7 +668,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         portChargesUrl: invoiceUrl,
         portChargesAmount: amount,
         portChargesCurrency: 'TZS',
-        portChargesPayment: undefined,
+        portChargesPayment: { status: 'PENDING_CONTACT_PERSON', requestedBy: user.id, requestedAt: new Date() },
         portChargesPaidAt: undefined,
       }
     );
@@ -671,7 +683,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       link: `/files/${selectedFile.id}`,
     });
 
-    toast.success('Port Charges amount saved - Waiting for payer selection');
+    toast.success('Port Charges fund request sent to the contact person');
     setPortChargesDialogOpen(false);
     setPortChargesFile(null);
     setPortChargesAmount('');
@@ -684,12 +696,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     const amount = Number(swissportChargesAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       toast.error('Enter the Swissport Charges amount');
-      return;
-    }
-
-    // Validate that release order is uploaded first
-    if (!selectedFile.releaseOrderUrl) {
-      toast.error('Please upload release order before uploading Swissport charges');
       return;
     }
 
@@ -711,7 +717,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         swissportChargesUrl: invoiceUrl,
         swissportChargesAmount: amount,
         swissportChargesCurrency: 'TZS',
-        swissportChargesPayment: undefined,
+        swissportChargesPayment: { status: 'PENDING_CONTACT_PERSON', requestedBy: user.id, requestedAt: new Date() },
         swissportChargesPaidAt: undefined,
       }
     );
@@ -726,7 +732,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       link: `/files/${selectedFile.id}`,
     });
 
-    toast.success('Swissport Charges amount saved - Waiting for payer selection');
+    toast.success('Swissport Charges fund request sent to the contact person');
     setSwissportChargesDialogOpen(false);
     setSwissportChargesFile(null);
     setSwissportChargesAmount('');
@@ -925,6 +931,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     if (file.transportMode === 'AIR' && !hasSwissportChargesRequest(file)) {
       toast.error('Swissport Charges amount must be entered before marking operations as done');
+      return;
+    }
+
+    if (file.transportMode === 'AIR' && !file.taxPaymentConfirmed) {
+      toast.error('Taxes must be paid before an Air shipment can complete Operations');
       return;
     }
 
@@ -1407,13 +1418,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                               <Button variant="ghost" size="sm" onClick={() => navigate('files/:id', { id: file.id })}>
                                 View
                               </Button>
-                              {canManipulate && user?.role === 'operations_manager' && (file.status === 'READY_FOR_OPERATIONS' || file.status === 'WAITING_FOR_PERMIT' || file.status === 'PERMITS_DONE' || hasPendingPermits(file)) && (
+                              {canManipulate && user?.role === 'operations_manager' && (file.status === 'READY_FOR_OPERATIONS' || file.status === 'TAXES_PAID' || file.status === 'WAITING_FOR_PERMIT' || file.status === 'PERMITS_DONE' || hasPendingPermits(file)) && (
                                 <Button size="sm" onClick={() => { setSelectedFile(file); setAssignDialogOpen(true); }}>
                                   Assign
                                 </Button>
                               )}
                               {canManipulate && (user?.role === 'operations_manager' || user?.role === 'operation_clerk') &&
-                               (file.status === 'READY_FOR_OPERATIONS' || file.status === 'PERMITS_DONE') && (
+                               (file.status === 'READY_FOR_OPERATIONS' || file.status === 'TAXES_PAID' || file.status === 'PERMITS_DONE') && (
                                 <Button size="sm" onClick={() => { setSelectedFile(file); setProcessDialogOpen(true); }}>
                                   Accept
                                 </Button>
@@ -1423,6 +1434,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                               {(user?.role === 'operation_clerk' || user?.role === 'operations_manager') &&
                                file.assignedOperationClerkId === user?.id &&
                                (file.status === 'WAITING_FOR_RELEASE_ORDER' ||
+                                file.status === 'TAXES_PAID' ||
                                 file.status === 'RELEASE_ORDER_RECEIVED' ||
                                 file.status === 'WAITING_FOR_DELIVERY_ORDER' ||
                                 file.status === 'DELIVERY_ORDER_SUBMITTED' ||
@@ -1445,7 +1457,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                     size="sm"
                                     variant="outline"
                                     onClick={() => { setSelectedFile(file); setReleaseOrderDialogOpen(true); }}
-                                    className={file.releaseOrderUrl ? 'bg-green-50 border-green-300' : ''}
+                                    disabled={!canUploadAirReleaseOrder(file)}
+                                    className={file.releaseOrderUrl ? 'bg-green-50 border-green-300' : !canUploadAirReleaseOrder(file) ? 'bg-gray-100 text-gray-400 border-gray-200 opacity-60 cursor-not-allowed' : ''}
+                                    title={!canUploadAirReleaseOrder(file) ? airReleaseOrderBlockReason(file) : 'Upload Release Order'}
                                   >
                                     <Upload className="w-3 h-3 mr-1" />
                                     {file.releaseOrderUrl ? '✓ Release Order' : 'Release Order'}
@@ -1528,18 +1542,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                       size="sm"
                                       variant="outline"
                                       onClick={() => {
-                                        if (!file.releaseOrderUrl) {
-                                          toast.error('Please upload release order first');
-                                          return;
-                                        }
                                         setSelectedFile(file);
                                         setSwissportChargesAmount(file.swissportChargesAmount?.toString() || '');
                                         setSwissportChargesFile(null);
                                         setSwissportChargesDialogOpen(true);
                                       }}
                                       className={hasSwissportChargesRequest(file) ? 'bg-green-50 border-green-300' : ''}
-                                      disabled={!file.releaseOrderUrl}
-                                      title={!file.releaseOrderUrl ? 'Upload release order first' : 'Enter Swissport Charges amount'}
+                                      title="Create or update the Swissport Charges fund request"
                                     >
                                       <Upload className="w-3 h-3 mr-1" />
                                       {hasSwissportChargesRequest(file) ? '✓ Swissport' : 'Swissport Charges'}
