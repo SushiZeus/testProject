@@ -1033,7 +1033,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         return;
       }
     }
-    if (!verificationForm.station.trim()) { toast.error('Please enter the station (ICD)'); return; }
+    if (!verificationForm.station.trim()) {
+      toast.error(selectedFile.transportMode === 'AIR' ? 'Please select a Cargo Handler' : 'Please enter the station (ICD)');
+      return;
+    }
     if (!verificationForm.verificationOfficer.trim()) { toast.error('Please enter the verification officer name'); return; }
     if (!verificationForm.officerName.trim()) { toast.error('Please enter your name in the signature section'); return; }
 
@@ -1103,6 +1106,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
   const handlePrintVerificationForm = (file: ShipmentFile) => {
     const form = file.cargoVerificationForm;
+    const showContainerVerificationQuestions = file.transportMode !== 'AIR' && file.seaFreightType !== 'LCL';
     const yn = (v: VerificationAnswer) => v === 'YES' ? '☑ YES  ☐ NO' : v === 'NO' ? '☐ YES  ☑ NO' : '☐ YES  ☐ NO';
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
@@ -1142,7 +1146,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     <h2>CARGO VERIFICATION FORM</h2>
   </div>
   <div class="row">
-    <div class="field"><label>STATION (ICD):</label> ${form?.station || ''}</div>
+    <div class="field"><label>${file.transportMode === 'AIR' ? 'CARGO HANDLER:' : 'STATION (ICD):'}</label> ${form?.station || ''}</div>
     <div class="field"><label>DATE:</label> ${form?.verificationDate || ''}</div>
   </div>
   <div class="row">
@@ -1179,7 +1183,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       <tr><td class="sn">7</td><td>Do goods need any special attention e.g packaging?</td><td>${yn(form?.q7_specialAttention||'')}</td><td>${form?.q7_remarks||''}</td></tr>
       ${file.transportMode !== 'AIR' && file.seaFreightType !== 'LCL' ? `<tr><td class="sn">8</td><td>Was the container locked after verification?</td><td>${yn(form?.q8_containerLocked||'')}</td><td>${form?.q8_remarks||''}</td></tr>
       <tr><td class="sn">9</td><td>Was the seal fixed to the container?<br><small>(State the seal number)</small></td><td>${yn(form?.q9_sealFixed||'')}<br><small>Seal No: ${form?.q9_sealNumber||''}</small></td><td>${form?.q9_remarks||''}</td></tr>` : ''}
-      <tr><td class="sn">10</td><td>Samples taken by the officer?<br><small>(state the quantity)</small></td><td>${yn(form?.q10_samplesTaken||'')}<br><small>Qty: ${form?.q10_quantity||''}</small></td><td>${form?.q10_remarks||''}</td></tr>
+      <tr><td class="sn">${showContainerVerificationQuestions ? '10' : '8'}</td><td>Samples taken by the officer?<br><small>(state the quantity)</small></td><td>${yn(form?.q10_samplesTaken||'')}<br><small>Qty: ${form?.q10_quantity||''}</small></td><td>${form?.q10_remarks||''}</td></tr>
     </tbody>
   </table>
 
@@ -2763,13 +2767,30 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
             {/* Header Information */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="station">Station (ICD) *</Label>
-                <Input
-                  id="station"
-                  value={verificationForm.station}
-                  onChange={(e) => setVerificationForm({ ...verificationForm, station: e.target.value })}
-                  placeholder="Enter station name"
-                />
+                <Label htmlFor="station">{selectedFile?.transportMode === 'AIR' ? 'Cargo Handler *' : 'Station (ICD) *'}</Label>
+                {selectedFile?.transportMode === 'AIR' ? (
+                  <Select
+                    value={verificationForm.station}
+                    onValueChange={(station) => setVerificationForm({ ...verificationForm, station })}
+                  >
+                    <SelectTrigger id="station">
+                      <SelectValue placeholder="Select cargo handler" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="SWISSPORT">SWISSPORT</SelectItem>
+                      <SelectItem value="DHL">DHL</SelectItem>
+                      <SelectItem value="UPS">UPS</SelectItem>
+                      <SelectItem value="FEDEX">FEDEX</SelectItem>
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  <Input
+                    id="station"
+                    value={verificationForm.station}
+                    onChange={(e) => setVerificationForm({ ...verificationForm, station: e.target.value })}
+                    placeholder="Enter station name"
+                  />
+                )}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="verificationDate">Verification Date *</Label>
@@ -2950,7 +2971,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
               {/* Question 10 */}
               <div className="space-y-2">
-                <Label>10. Samples taken by officer? *</Label>
+                <Label>{selectedFile?.transportMode === 'AIR' || selectedFile?.seaFreightType === 'LCL' ? '8' : '10'}. Samples taken by officer? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q10" value="YES" checked={verificationForm.q10_samplesTaken === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q10_samplesTaken: e.target.value as VerificationAnswer })} />

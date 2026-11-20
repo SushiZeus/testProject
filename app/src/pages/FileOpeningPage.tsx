@@ -259,7 +259,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
     switch (transportMode) {
       case 'AIR':
         return [
-          { key: 'swissport', label: 'Swissport Authorization Letter' },
+          { key: 'swissport', label: 'Swissport/DHL/FEDEX/UPS Authorization Letter' },
           { key: 'customs', label: 'Customs Authorization Letter' },
           { key: 'tbs', label: 'TBS Authorization Letter' },
         ];
