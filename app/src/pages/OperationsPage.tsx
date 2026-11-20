@@ -48,7 +48,7 @@ import { mockUsers, getOperationClerkWorkload } from '@/data/mockData';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { getShipmentDisplayStatus, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 import { createPdfFile } from '@/utils/createPdfFile';
@@ -226,9 +226,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     !!file.deliveryOrderPaidAt ||
     !!file.deliveryOrderApplicationPayment && file.deliveryOrderApplicationPayment.status === 'PAID';
   const canUploadPortCharges = (file: ShipmentFile) => hasDeliveryOrder(file) && hasDeliveryOrderPayment(file);
-  const hasPortChargesDocument = (file: ShipmentFile) => !!file.portChargesUrl || file.documents.some((document) => {
+  const hasPortChargesRequestData = (file: ShipmentFile) => hasPortChargesRequest(file) || file.documents.some((document) => {
     const name = document.documentName.toLowerCase();
-    return name.includes('port charge') && !name.includes('invoice');
+    return name.includes('port charge');
   });
   const hasPortChargesPayment = (file: ShipmentFile) => !!file.portChargesPaidAt || file.status === 'PORT_CHARGES_PAID';
   const hasCargoVerification = (file: ShipmentFile) =>
@@ -242,25 +242,25 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     user?.role === 'finance_manager' || user?.role === 'cashier' || user?.role === 'operations_manager' ||
     (user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id);
   const canMarkAirOperationsDone = (file: ShipmentFile) =>
-    !!file.releaseOrderUrl && !!file.swissportChargesUrl && !!file.swissportChargesPaidAt &&
+    !!file.releaseOrderUrl && hasSwissportChargesRequest(file) && !!file.swissportChargesPaidAt &&
     !!file.cargoVerificationCompletedAt && !!file.cargoVerificationForm &&
     (!file.requiredPermits?.length || !!file.permitsDoneAt);
   const canMarkSeaOperationsDone = (file: ShipmentFile) =>
-    hasReleaseOrder(file) && hasDeliveryOrder(file) && hasDeliveryOrderPayment(file) && hasPortChargesDocument(file) &&
+    hasReleaseOrder(file) && hasDeliveryOrder(file) && hasDeliveryOrderPayment(file) && hasPortChargesRequestData(file) &&
     hasPortChargesPayment(file) && hasCargoVerification(file) && permitsAreComplete(file);
   const seaOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
     !hasReleaseOrder(file) ? 'Upload Release Order first' :
     !hasDeliveryOrder(file) ? 'WAITING FOR DELIVERY ORDER' :
     !hasDeliveryOrderPayment(file) ? 'WAITING FOR DELIVERY ORDER PAYMENT' :
-    !hasPortChargesDocument(file) ? 'Upload Port Charges first' :
+    !hasPortChargesRequestData(file) ? 'Enter Port Charges amount first' :
     !hasPortChargesPayment(file) ? 'Waiting for Port Charges payment' :
     !hasCargoVerification(file) ? 'Complete the cargo verification form first' :
     'Select to mark operations done';
   const airOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
     !file.releaseOrderUrl ? 'Upload Release Order first' :
-    !file.swissportChargesUrl ? 'Upload Swissport charges first' :
+    !hasSwissportChargesRequest(file) ? 'Enter Swissport charges first' :
     !file.swissportChargesPaidAt ? 'Waiting for Swissport charges payment' :
     !file.cargoVerificationCompletedAt || !file.cargoVerificationForm ? 'Complete the cargo verification form first' :
     'Select to mark operations done';
@@ -301,7 +301,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     if (activeTab === 'all') return true;
     if (activeTab === 'ready') return file.status === 'READY_FOR_OPERATIONS' || file.status === 'WAITING_FOR_PERMIT' || file.status === 'PERMITS_DONE' || hasPendingPermits(file);
     if (activeTab === 'permits') return !!file.requiredPermits?.length || !!file.permitInvoiceUrl || !!file.permitDocumentUrl;
-    if (activeTab === 'swissport') return file.transportMode === 'AIR' && file.status !== 'OPERATIONS_DONE' && (!!file.assignedOperationClerkId || !!file.swissportChargesUrl);
+    if (activeTab === 'swissport') return file.transportMode === 'AIR' && file.status !== 'OPERATIONS_DONE' && (!!file.assignedOperationClerkId || hasSwissportChargesRequest(file));
     if (activeTab === 'delivery') return file.status === 'OPERATIONS_DONE' || file.status === 'SWISSPORT_CHARGES_PAID' || file.status === 'CARGO_CLEARED' || file.status === 'VERIFICATION_FORM_PENDING' || file.status === 'VERIFICATION_FORM_COMPLETED';
     if (activeTab === 'myfiles') return file.assignedOperationClerkId === user?.id;
     return true;
@@ -631,25 +631,29 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       return;
     }
 
-    if (!portChargesFile) {
-      toast.error('Please select a port charges file to upload');
-      return;
-    }
-
     const amount = Number(portChargesAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       toast.error('Enter the Port Charges amount');
       return;
     }
 
-    const invoice = await uploadDocument({ file: portChargesFile, category: 'shipment', subCategory: 'port_charges_invoice', relatedFileId: selectedFile.id, description: `Port Charges invoice for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
+    let invoiceUrl: string | undefined = selectedFile.portChargesUrl;
+    if (portChargesFile) {
+      try {
+        const invoice = await uploadDocument({ file: portChargesFile, category: 'shipment', subCategory: 'port_charges_invoice', relatedFileId: selectedFile.id, description: `Port Charges attachment for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
+        invoiceUrl = invoice.fileUrl;
+      } catch {
+        toast.error('Could not save the Port Charges attachment. Try a smaller file.');
+        return;
+      }
+    }
 
     updateFileStatus(
       selectedFile.id,
       selectedFile.status,
       user.id,
       {
-        portChargesUrl: invoice.fileUrl,
+        portChargesUrl: invoiceUrl,
         portChargesAmount: amount,
         portChargesCurrency: 'TZS',
         portChargesPayment: undefined,
@@ -661,13 +665,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     addNotification({
       userId: selectedFile.contactPersonId || '5',
       title: 'Port Charges Need a Payer',
-      message: `Port Charges invoice is ready for file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
+      message: `Port Charges amount is ready for file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
       type: 'info',
       fileId: selectedFile.id,
       link: `/files/${selectedFile.id}`,
     });
 
-    toast.success('Port charges uploaded - Waiting for payment');
+    toast.success('Port Charges amount saved - Waiting for payer selection');
     setPortChargesDialogOpen(false);
     setPortChargesFile(null);
     setPortChargesAmount('');
@@ -676,11 +680,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
   const handleUploadSwissportCharges = async () => {
     if (!selectedFile || !user) return;
-
-    if (!swissportChargesFile) {
-      toast.error('Please select a Swissport charges file to upload');
-      return;
-    }
 
     const amount = Number(swissportChargesAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
@@ -694,13 +693,22 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       return;
     }
 
-    const invoice = await uploadDocument({ file: swissportChargesFile, category: 'shipment', subCategory: 'swissport_charges_invoice', relatedFileId: selectedFile.id, description: `Swissport Charges invoice for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
+    let invoiceUrl: string | undefined = selectedFile.swissportChargesUrl;
+    if (swissportChargesFile) {
+      try {
+        const invoice = await uploadDocument({ file: swissportChargesFile, category: 'shipment', subCategory: 'swissport_charges_invoice', relatedFileId: selectedFile.id, description: `Swissport Charges attachment for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
+        invoiceUrl = invoice.fileUrl;
+      } catch {
+        toast.error('Could not save the Swissport Charges attachment. Try a smaller file.');
+        return;
+      }
+    }
     updateFileStatus(
       selectedFile.id,
       selectedFile.status,
       user.id,
       {
-        swissportChargesUrl: invoice.fileUrl,
+        swissportChargesUrl: invoiceUrl,
         swissportChargesAmount: amount,
         swissportChargesCurrency: 'TZS',
         swissportChargesPayment: undefined,
@@ -712,13 +720,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     addNotification({
       userId: selectedFile.contactPersonId || '5',
       title: 'Swissport Charges Need a Payer',
-      message: `Swissport Charges invoice is ready for file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
+      message: `Swissport Charges amount is ready for file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
       type: 'info',
       fileId: selectedFile.id,
       link: `/files/${selectedFile.id}`,
     });
 
-    toast.success('Swissport charges uploaded - Waiting for payment');
+    toast.success('Swissport Charges amount saved - Waiting for payer selection');
     setSwissportChargesDialogOpen(false);
     setSwissportChargesFile(null);
     setSwissportChargesAmount('');
@@ -910,13 +918,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     }
 
     // 2. Validate that appropriate charges are UPLOADED based on transport mode
-    if (file.transportMode === 'SEA' && !hasPortChargesDocument(file)) {
-      toast.error('Port charges must be uploaded before marking operations as done');
+    if (file.transportMode === 'SEA' && !hasPortChargesRequestData(file)) {
+      toast.error('Port Charges amount must be entered before marking operations as done');
       return;
     }
 
-    if (file.transportMode === 'AIR' && !file.swissportChargesUrl) {
-      toast.error('Swissport charges must be uploaded before marking operations as done');
+    if (file.transportMode === 'AIR' && !hasSwissportChargesRequest(file)) {
+      toast.error('Swissport Charges amount must be entered before marking operations as done');
       return;
     }
 
@@ -1004,8 +1012,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     const questions: (keyof CargoVerificationForm)[] = [
       'q1_physicalDamage','q2_sealsIntact','q3_discrepancyQuantity',
       'q4_sameItemsDeclared','q5_allPartsSeen','q6_internalDamage',
-      'q7_specialAttention','q8_containerLocked','q9_sealFixed','q10_samplesTaken',
+      'q7_specialAttention','q10_samplesTaken',
     ];
+    const showContainerVerificationQuestions = selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL';
+    if (showContainerVerificationQuestions) questions.splice(7, 0, 'q8_containerLocked', 'q9_sealFixed');
     for (const q of questions) {
       if (!verificationForm[q]) {
         toast.error('Please answer all inspection questions (YES or NO)');
@@ -1016,8 +1026,12 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     if (!verificationForm.verificationOfficer.trim()) { toast.error('Please enter the verification officer name'); return; }
     if (!verificationForm.officerName.trim()) { toast.error('Please enter your name in the signature section'); return; }
 
+    const showContainerVerificationQuestions = selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL';
     const completedForm: CargoVerificationForm = {
       ...verificationForm,
+      ...(!showContainerVerificationQuestions ? {
+        q8_containerLocked: '', q8_remarks: '', q9_sealFixed: '', q9_sealNumber: '', q9_remarks: '',
+      } : {}),
       completedAt: new Date(),
       completedBy: user.id,
     };
@@ -1029,7 +1043,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         `Shipment: ${selectedFile.fileNumber}`,
         `Completed: ${new Date().toLocaleString()}`,
         '',
-        ...Object.entries(completedForm).map(([field, value]) => `${field.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')}: ${String(value ?? '')}`),
+        ...Object.entries(completedForm)
+          .filter(([field]) => showContainerVerificationQuestions || !field.startsWith('q8_') && !field.startsWith('q9_'))
+          .map(([field, value]) => `${field.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')}: ${String(value ?? '')}`),
       ];
       const reportFile = createPdfFile(`Cargo-Verification-${selectedFile.fileNumber}.pdf`, reportLines);
       verificationDocument = await uploadDocument({
@@ -1045,7 +1061,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       toast.error('Could not save the verification form to Documents. Please try again.');
       return;
     }
-    const verificationStatus = selectedFile.transportMode === 'AIR' && selectedFile.swissportChargesUrl && !selectedFile.swissportChargesPaidAt
+    const verificationStatus = selectedFile.transportMode === 'AIR' && hasSwissportChargesRequest(selectedFile) && !selectedFile.swissportChargesPaidAt
       ? 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
       : 'VERIFICATION_FORM_COMPLETED';
     updateFileStatus(
@@ -1145,14 +1161,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     </thead>
     <tbody>
       <tr><td class="sn">1</td><td>Physical damage to the external part</td><td>${yn(form?.q1_physicalDamage||'')}</td><td>${form?.q1_remarks||''}</td></tr>
-      <tr><td class="sn">2</td><td>Are seals still intact</td><td>${yn(form?.q2_sealsIntact||'')}</td><td>${form?.q2_remarks||''}</td></tr>
-      <tr><td class="sn">3</td><td>Discrepancy in cargo quantity / CHS no:</td><td>${yn(form?.q3_discrepancyQuantity||'')}</td><td>${form?.q3_remarks||''}</td></tr>
+      <tr><td class="sn">2</td><td>Are seals or packaging properly intact?</td><td>${yn(form?.q2_sealsIntact||'')}</td><td>${form?.q2_remarks||''}</td></tr>
+      <tr><td class="sn">3</td><td>Discrepancies in cargo quantity or references?</td><td>${yn(form?.q3_discrepancyQuantity||'')}</td><td>${form?.q3_remarks||''}</td></tr>
       <tr><td class="sn">4</td><td>Same items as declared in the customs entry</td><td>${yn(form?.q4_sameItemsDeclared||'')}</td><td>${form?.q4_remarks||''}</td></tr>
       <tr><td class="sn">5</td><td>All parts seen (spare parts, logo)</td><td>${yn(form?.q5_allPartsSeen||'')}</td><td>${form?.q5_remarks||''}</td></tr>
       <tr><td class="sn">6</td><td>Internal damage to the goods</td><td>${yn(form?.q6_internalDamage||'')}</td><td>${form?.q6_remarks||''}</td></tr>
       <tr><td class="sn">7</td><td>Do goods need any special attention e.g packaging?</td><td>${yn(form?.q7_specialAttention||'')}</td><td>${form?.q7_remarks||''}</td></tr>
-      <tr><td class="sn">8</td><td>Was the container locked after verification</td><td>${yn(form?.q8_containerLocked||'')}</td><td>${form?.q8_remarks||''}</td></tr>
-      <tr><td class="sn">9</td><td>Was seal fixed to the container?<br><small>(State the seal number)</small></td><td>${yn(form?.q9_sealFixed||'')}<br><small>Seal No: ${form?.q9_sealNumber||''}</small></td><td>${form?.q9_remarks||''}</td></tr>
+      ${file.transportMode !== 'AIR' && file.seaFreightType !== 'LCL' ? `<tr><td class="sn">8</td><td>Was the container locked after verification?</td><td>${yn(form?.q8_containerLocked||'')}</td><td>${form?.q8_remarks||''}</td></tr>
+      <tr><td class="sn">9</td><td>Was the seal fixed to the container?<br><small>(State the seal number)</small></td><td>${yn(form?.q9_sealFixed||'')}<br><small>Seal No: ${form?.q9_sealNumber||''}</small></td><td>${form?.q9_remarks||''}</td></tr>` : ''}
       <tr><td class="sn">10</td><td>Samples taken by the officer?<br><small>(state the quantity)</small></td><td>${yn(form?.q10_samplesTaken||'')}<br><small>Qty: ${form?.q10_quantity||''}</small></td><td>${form?.q10_remarks||''}</td></tr>
     </tbody>
   </table>
@@ -1496,13 +1512,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                       <Button
                                         size="sm"
                                         variant="outline"
-                                        onClick={() => { if (!canUploadPortCharges(file)) return; setSelectedFile(file); setPortChargesDialogOpen(true); }}
+                                        onClick={() => { if (!canUploadPortCharges(file)) return; setSelectedFile(file); setPortChargesAmount(file.portChargesAmount?.toString() || ''); setPortChargesFile(null); setPortChargesDialogOpen(true); }}
                                         disabled={!canUploadPortCharges(file)}
-                                        className={file.portChargesUrl ? 'bg-green-50 border-green-300' : !canUploadPortCharges(file) ? 'bg-gray-100 text-gray-400 border-gray-200 opacity-60 cursor-not-allowed' : ''}
-                                        title={!hasDeliveryOrder(file) ? 'Waiting for Delivery Order to be uploaded' : !hasDeliveryOrderPayment(file) ? 'Waiting for Delivery Order payment confirmation' : file.portChargesUrl ? 'Replace port charges document' : 'Upload port charges'}
+                                        className={hasPortChargesRequestData(file) ? 'bg-green-50 border-green-300' : !canUploadPortCharges(file) ? 'bg-gray-100 text-gray-400 border-gray-200 opacity-60 cursor-not-allowed' : ''}
+                                        title={!hasDeliveryOrder(file) ? 'Waiting for Delivery Order to be uploaded' : !hasDeliveryOrderPayment(file) ? 'Waiting for Delivery Order payment confirmation' : hasPortChargesRequestData(file) ? 'Update Port Charges amount or optional attachment' : 'Enter Port Charges amount'}
                                       >
                                         <Upload className="w-3 h-3 mr-1" />
-                                        {file.portChargesUrl ? '✓ Port Charges' : !canUploadPortCharges(file) ? 'Port Charges (waiting)' : 'Port Charges'}
+                                        {hasPortChargesRequestData(file) ? '✓ Port Charges' : !canUploadPortCharges(file) ? 'Port Charges (waiting)' : 'Port Charges'}
                                       </Button>
                                     </>
                                   )}
@@ -1518,21 +1534,23 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           return;
                                         }
                                         setSelectedFile(file);
+                                        setSwissportChargesAmount(file.swissportChargesAmount?.toString() || '');
+                                        setSwissportChargesFile(null);
                                         setSwissportChargesDialogOpen(true);
                                       }}
-                                      className={file.swissportChargesUrl ? 'bg-green-50 border-green-300' : ''}
+                                      className={hasSwissportChargesRequest(file) ? 'bg-green-50 border-green-300' : ''}
                                       disabled={!file.releaseOrderUrl}
-                                      title={!file.releaseOrderUrl ? 'Upload release order first' : 'Upload swissport charges'}
+                                      title={!file.releaseOrderUrl ? 'Upload release order first' : 'Enter Swissport Charges amount'}
                                     >
                                       <Upload className="w-3 h-3 mr-1" />
-                                      {file.swissportChargesUrl ? '✓ Swissport' : 'Swissport Charges'}
+                                      {hasSwissportChargesRequest(file) ? '✓ Swissport' : 'Swissport Charges'}
                                     </Button>
                                   )}
                                 </>
                               )}
 
-                              {file.transportMode === 'SEA' && file.portChargesUrl && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
-                              {file.transportMode === 'AIR' && file.swissportChargesUrl && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
+                              {file.transportMode === 'SEA' && hasPortChargesRequestData(file) && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
+                              {file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
                               {canConfirmShipmentChargePayment(file) && file.transportMode === 'AIR' && file.swissportChargesPaidAt && (
                                 <Button size="sm" disabled className="bg-green-600 text-white opacity-100">
                                   <CheckCircle className="w-3 h-3 mr-1" /> SWISSPORT PAID
@@ -2627,11 +2645,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
           <div className="space-y-4 py-4">
             <div className="space-y-2"><Label>Port Charges amount (TZS) *</Label><Input type="number" min="0" value={portChargesAmount} onChange={(event) => setPortChargesAmount(event.target.value)} placeholder="Enter charge amount" /></div>
             <div className="space-y-2">
-              <Label>Select Port Charges Document</Label>
+              <Label>Optional attachment (photo or document)</Label>
               <div className="border-2 border-dashed border-gray-200 rounded-lg p-6 text-center hover:border-blue-400 transition-colors cursor-pointer">
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept="image/*,.pdf,.doc,.docx"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setPortChargesFile(e.target.files[0]);
@@ -2642,8 +2660,8 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                 />
                 <label htmlFor="port-charges-upload" className="cursor-pointer">
                   <Upload className="w-8 h-8 mx-auto mb-2 text-gray-400" />
-                  <p className="text-sm text-gray-500">Click to upload port charges</p>
-                  <p className="text-xs text-gray-400 mt-1">PDF, JPG, PNG</p>
+                  <p className="text-sm text-gray-500">Click to attach Port Charges evidence (optional)</p>
+                  <p className="text-xs text-gray-400 mt-1">Photo, PDF, DOC, DOCX</p>
                 </label>
               </div>
 
@@ -2659,7 +2677,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => { setPortChargesDialogOpen(false); setPortChargesFile(null); setPortChargesAmount(''); }}>Cancel</Button>
-            <Button onClick={handleUploadPortCharges} disabled={!portChargesFile || !portChargesAmount}>
+            <Button onClick={handleUploadPortCharges} disabled={!portChargesAmount}>
               <Upload className="w-4 h-4 mr-2" />
               Upload Port Charges
             </Button>
@@ -2680,11 +2698,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
           <div className="space-y-4 py-4">
             <div className="space-y-2"><Label>Swissport Charges amount (TZS) *</Label><Input type="number" min="0" value={swissportChargesAmount} onChange={(event) => setSwissportChargesAmount(event.target.value)} placeholder="Enter charge amount" /></div>
             <div className="space-y-2">
-              <Label>Select Swissport Charges Document</Label>
+              <Label>Optional attachment (photo or document)</Label>
               <div className="border-2 border-dashed border-gray-200 rounded-lg p-6 text-center hover:border-blue-400 transition-colors cursor-pointer">
                 <input
                   type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
+                  accept="image/*,.pdf,.doc,.docx"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setSwissportChargesFile(e.target.files[0]);
@@ -2695,8 +2713,8 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                 />
                 <label htmlFor="swissport-charges-upload" className="cursor-pointer">
                   <Upload className="w-8 h-8 mx-auto mb-2 text-gray-400" />
-                  <p className="text-sm text-gray-500">Click to upload Swissport charges</p>
-                  <p className="text-xs text-gray-400 mt-1">PDF, JPG, PNG</p>
+                  <p className="text-sm text-gray-500">Click to attach Swissport Charges evidence (optional)</p>
+                  <p className="text-xs text-gray-400 mt-1">Photo, PDF, DOC, DOCX</p>
                 </label>
               </div>
 
@@ -2712,7 +2730,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => { setSwissportChargesDialogOpen(false); setSwissportChargesFile(null); setSwissportChargesAmount(''); }}>Cancel</Button>
-            <Button onClick={handleUploadSwissportCharges} disabled={!swissportChargesFile || !swissportChargesAmount}>
+            <Button onClick={handleUploadSwissportCharges} disabled={!swissportChargesAmount}>
               <Upload className="w-4 h-4 mr-2" />
               Upload Swissport Charges
             </Button>
@@ -2796,7 +2814,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
               {/* Question 2 */}
               <div className="space-y-2 border-b pb-3">
-                <Label>2. Are seals still intact? *</Label>
+                <Label>2. Are seals or packaging properly intact? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q2" value="YES" checked={verificationForm.q2_sealsIntact === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q2_sealsIntact: e.target.value as VerificationAnswer })} />
@@ -2812,7 +2830,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
               {/* Question 3 */}
               <div className="space-y-2 border-b pb-3">
-                <Label>3. Discrepancy in cargo quantity/CHS no? *</Label>
+                <Label>3. Discrepancies in cargo quantity or references? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
                     <input type="radio" name="q3" value="YES" checked={verificationForm.q3_discrepancyQuantity === 'YES'} onChange={(e) => setVerificationForm({ ...verificationForm, q3_discrepancyQuantity: e.target.value as VerificationAnswer })} />
@@ -2890,8 +2908,8 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                 <Input placeholder="Remarks" value={verificationForm.q7_remarks} onChange={(e) => setVerificationForm({ ...verificationForm, q7_remarks: e.target.value })} />
               </div>
 
-              {/* Question 8 */}
-              <div className="space-y-2 border-b pb-3">
+              {/* Container-only questions are omitted for AIR and SEA LCL shipments. */}
+              {selectedFile && selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL' && <div className="space-y-2 border-b pb-3">
                 <Label>8. Was container locked after verification? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
@@ -2904,10 +2922,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                   </label>
                 </div>
                 <Input placeholder="Remarks" value={verificationForm.q8_remarks} onChange={(e) => setVerificationForm({ ...verificationForm, q8_remarks: e.target.value })} />
-              </div>
+              </div>}
 
-              {/* Question 9 */}
-              <div className="space-y-2 border-b pb-3">
+              {selectedFile && selectedFile.transportMode !== 'AIR' && selectedFile.seaFreightType !== 'LCL' && <div className="space-y-2 border-b pb-3">
                 <Label>9. Was seal fixed to container? *</Label>
                 <div className="flex gap-4">
                   <label className="flex items-center gap-2">
@@ -2921,7 +2938,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                 </div>
                 <Input placeholder="Seal Number" value={verificationForm.q9_sealNumber} onChange={(e) => setVerificationForm({ ...verificationForm, q9_sealNumber: e.target.value })} />
                 <Input placeholder="Remarks" value={verificationForm.q9_remarks} onChange={(e) => setVerificationForm({ ...verificationForm, q9_remarks: e.target.value })} />
-              </div>
+              </div>}
 
               {/* Question 10 */}
               <div className="space-y-2">

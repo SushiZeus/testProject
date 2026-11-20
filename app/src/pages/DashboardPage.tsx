@@ -24,7 +24,7 @@ import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
+import { getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
@@ -986,14 +986,14 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
   const doPaymentPendingFiles = seaFiles.filter((file) => !!file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING');
   const doAwaitingUploadFiles = seaFiles.filter((file) => file.doPaymentRequestStatus === 'PAID' && !file.deliveryOrderDocumentUrl);
   const paymentFlowFor = (file: ShipmentFile) => [
-    ...(file.portChargesUrl ? [file.portChargesPayment] : []),
-    ...(file.swissportChargesUrl ? [file.swissportChargesPayment] : []),
+    ...(hasPortChargesRequest(file) ? [file.portChargesPayment] : []),
+    ...(hasSwissportChargesRequest(file) ? [file.swissportChargesPayment] : []),
     ...(file.doChargesInvoiceUrl ? [file.deliveryOrderChargesPayment] : []),
     ...(file.doPaymentRequestInvoiceUrl ? [file.deliveryOrderApplicationPayment] : []),
   ];
   const payerSelectionFiles = files.filter((file) => {
-    const hasChargeInvoice = !!(file.portChargesUrl || file.swissportChargesUrl || file.doChargesInvoiceUrl || file.doPaymentRequestInvoiceUrl);
-    return hasChargeInvoice && paymentFlowFor(file).some((flow) => !flow?.payer);
+    const hasChargeRequest = hasPortChargesRequest(file) || hasSwissportChargesRequest(file) || !!(file.doChargesInvoiceUrl || file.doPaymentRequestInvoiceUrl);
+    return hasChargeRequest && paymentFlowFor(file).some((flow) => !flow?.payer);
   });
   const approvalTasks = useMemo(() => {
     if (!user) return [];
@@ -1102,8 +1102,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       });
 
       const chargeStages = [
-        { label: 'Port charges', flow: file.portChargesPayment, available: !!file.portChargesUrl },
-        { label: 'Swissport charges', flow: file.swissportChargesPayment, available: !!file.swissportChargesUrl },
+        { label: 'Port charges', flow: file.portChargesPayment, available: hasPortChargesRequest(file) },
+        { label: 'Swissport charges', flow: file.swissportChargesPayment, available: hasSwissportChargesRequest(file) },
         { label: 'Delivery Order charges', flow: file.deliveryOrderChargesPayment, available: !!file.doChargesInvoiceUrl },
         { label: 'Delivery Order payment', flow: file.deliveryOrderApplicationPayment, available: !!file.doPaymentRequestInvoiceUrl },
       ];

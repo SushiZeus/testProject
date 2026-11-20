@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-20 · Optional Port/Swissport attachments and verification form updates
+
+- Made charge amounts the required Port Charges and Swissport Charges fields; the supporting photo/document attachment is optional. Kept payer selection, finance/cashier requests, payment panels, and waiting statuses available for amount-only requests across Operations, File Details, and Dashboard.
+- Updated cargo verification questions 2 and 3, and hid container-lock/seal questions 8 and 9 for AIR and SEA LCL forms, generated reports, and printouts. Those questions are skipped during validation for those shipment types.
+- No tests or build run; verification was not requested. Local source only; no Netlify deployment.
+
 ## 2026-11-20 · Persistent local ERP startup and Git checkpoint
 
 - Added `START_ERP_LOCAL.bat` to start the app from the correct folder on port 5179, avoid PowerShell's blocked `npm.ps1` shim, reuse an existing server, and open the local page. Added `LOCAL_ERP_STARTUP.md` with startup, shutdown, browser-storage, and Git-history notes.

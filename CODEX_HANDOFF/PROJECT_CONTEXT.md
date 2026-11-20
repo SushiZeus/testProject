@@ -42,6 +42,8 @@ The local page is `http://127.0.0.1:5179/`. If the server process ends, use the 
 - Shipments requiring permits notify Permits Clerks. Shipments requiring a Delivery Order notify Shipping Line Clerks.
 - During file opening, choose existing versus new upload independently for each selected document type; a previous upload for one type must not block uploads for other types.
 - Permits Clerks should not see Swissport or Delivery status tabs/status labels.
+- Swissport and Port Charges submissions require an amount; a supporting photo/document attachment is optional. Payment panels and status tracking must remain available when no attachment is provided.
+- Cargo verification questions 8 and 9 are container-only and are omitted for AIR and SEA LCL shipments. Question 2 checks seal/package integrity; question 3 checks cargo quantity or reference discrepancies.
 - A permit's Available/Not available choice locks after its permit document or invoice is uploaded. A not-available permit may receive its issued document after invoice payment.
 - Petty cash requests from Permits Clerks and Shipping Line Clerks go to the Operations Manager first, then the normal approvals.
 - All signed-in roles can access the File Comments page and comment on a shipment file. Comment alerts are limited to assigned clerks, Declaration/Operations Managers, and the COO; do not notify all Shipping Line Clerks by default.

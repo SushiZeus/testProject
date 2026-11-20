@@ -15,7 +15,7 @@ import { toast } from 'sonner';
 interface Props {
   file: ShipmentFile;
   chargeType: ShipmentChargeType;
-  invoiceUrl: string;
+  invoiceUrl?: string;
   amount?: number;
   currency?: string;
 }
@@ -208,15 +208,19 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
         <div className="font-medium">{config.title}{amount != null ? ` · ${currency} ${amount.toLocaleString()}` : ''}</div>
         <Badge className={flow.status === 'PAID' || file[config.paidKey] ? 'bg-green-100 text-green-800' : flow.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : flow.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : ''}>{label}</Badge>
       </div>
-      <div className="flex flex-wrap gap-3 rounded-md border border-slate-200 bg-white p-3" aria-label="Charge documents">
-        <a
-          href={invoiceUrl}
-          download={`${file.fileNumber}-${chargeType.toLowerCase()}-invoice`}
-          className="inline-flex min-h-10 items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 font-medium text-blue-800 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-        >
-          <FileText className="h-4 w-4 shrink-0" />
-          View charge invoice
-        </a>
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-slate-200 bg-white p-3" aria-label="Charge documents">
+        {invoiceUrl ? (
+          <a
+            href={invoiceUrl}
+            download={`${file.fileNumber}-${chargeType.toLowerCase()}-invoice`}
+            className="inline-flex min-h-10 items-center gap-2 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 font-medium text-blue-800 shadow-sm transition-colors hover:border-blue-300 hover:bg-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          >
+            <FileText className="h-4 w-4 shrink-0" />
+            View charge attachment
+          </a>
+        ) : (
+          <span className="text-slate-500">No charge attachment provided.</span>
+        )}
         {flow.clientPaymentProofUrl && (
           <a
             href={flow.clientPaymentProofUrl}
