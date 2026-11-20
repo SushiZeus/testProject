@@ -1555,7 +1555,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                         </Button>
                                       )}
                                       {/* Show DO Document if received */}
-                                      {file.deliveryOrderDocumentUrl && !(hasReleaseOrder(file) && hasDeliveryOrder(file)) && (
+                                      {file.deliveryOrderDocumentUrl && (
                                         <div className="flex items-center gap-2">
                                           <Badge variant="secondary" className="bg-green-100 text-green-700 text-xs">
                                             DO Received
@@ -1575,7 +1575,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           </Button>
 
                                           {/* NEW: REVIEW DO Button */}
-                                          {!file.doReviewedByOperations && (
+                                          {!(hasReleaseOrder(file) && hasDeliveryOrder(file)) && !file.doReviewedByOperations && (
                                             <Button
                                               size="sm"
                                               onClick={() => { setSelectedFile(file); setDoReviewDialogOpen(true); }}
@@ -1588,7 +1588,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           )}
 
                                           {/* Badge showing DO is approved */}
-                                          {file.doReviewedByOperations && (
+                                          {!(hasReleaseOrder(file) && hasDeliveryOrder(file)) && file.doReviewedByOperations && (
                                             <Badge variant="secondary" className="bg-blue-100 text-blue-700 text-xs">
                                               ✓ DO Approved
                                             </Badge>
