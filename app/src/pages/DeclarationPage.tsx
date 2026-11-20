@@ -48,6 +48,29 @@ import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
 
+const getMissingDeclarationDates = (
+  file: ShipmentFile,
+  enteredDates: Partial<Record<'carryInDate' | 'gateInDate' | 'manifestComparisonDate' | 'wharfageDate', string>> = {},
+) => {
+  const requiredDates = file.transportMode === 'AIR'
+    ? [
+        ['Gate-in Date', enteredDates.gateInDate || file.gateInDate],
+        ['Manifest Comparison Date', enteredDates.manifestComparisonDate || file.manifestComparisonDate],
+      ] as const
+    : file.transportMode === 'SEA'
+      ? [
+          ['Carry In Date', enteredDates.carryInDate || file.carryInDate],
+          ['Manifest Comparison Date', enteredDates.manifestComparisonDate || file.manifestComparisonDate],
+          ['Wharfage Date', enteredDates.wharfageDate || file.wharfageDate],
+        ] as const
+      : [
+          ['Carry In Date', enteredDates.carryInDate || file.carryInDate],
+          ['Manifest Comparison Date', enteredDates.manifestComparisonDate || file.manifestComparisonDate],
+        ] as const;
+
+  return requiredDates.filter(([, value]) => !value).map(([label]) => label);
+};
+
 interface WorkloadCardProps {
   declarant: User;
   workload: {
@@ -396,10 +419,8 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
   const handleArrivalStatus = () => {
     if (!selectedFile || !user) return;
 
-    // For SEA shipments: Allow saving other dates, but wharfage is critical
-    // For AIR shipments: Allow saving other dates, but manifest comparison is critical
-    
-    // Update file with arrival dates (allow partial saves) - Declarant only fills carry-in, manifest, wharfage
+    // Allow saving partial date entry, but Declaration Done remains blocked until
+    // every date required for this shipment's transport mode has been recorded.
     const updateData: any = {
       carryInDate: arrivalDates.carryInDate ? new Date(arrivalDates.carryInDate) : selectedFile.carryInDate,
       gateInDate: arrivalDates.gateInDate ? new Date(arrivalDates.gateInDate) : selectedFile.gateInDate,
@@ -408,13 +429,11 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
 
     if (selectedFile.transportMode === 'SEA') {
       updateData.wharfageDate = arrivalDates.wharfageDate ? new Date(arrivalDates.wharfageDate) : selectedFile.wharfageDate;
-      
-      // Set arrivalStatusFilled only if wharfage date is filled (critical for SEA)
-      updateData.arrivalStatusFilled = !!arrivalDates.wharfageDate || !!selectedFile.wharfageDate;
-    } else if (selectedFile.transportMode === 'AIR') {
-      updateData.arrivalStatusFilled = !!(arrivalDates.gateInDate || selectedFile.gateInDate) &&
-        !!(arrivalDates.manifestComparisonDate || selectedFile.manifestComparisonDate);
     }
+
+    const updatedFile = { ...selectedFile, ...updateData } as ShipmentFile;
+    const missingDates = getMissingDeclarationDates(updatedFile);
+    updateData.arrivalStatusFilled = missingDates.length === 0;
 
     updateFileStatus(
       selectedFile.id,
@@ -423,18 +442,10 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       updateData
     );
 
-    const criticalDateFilled = selectedFile.transportMode === 'SEA'
-      ? !!(arrivalDates.wharfageDate || selectedFile.wharfageDate)
-      : !!(arrivalDates.gateInDate || selectedFile.gateInDate) &&
-        !!(arrivalDates.manifestComparisonDate || selectedFile.manifestComparisonDate);
-
-    if (criticalDateFilled) {
+    if (missingDates.length === 0) {
       toast.success('Arrival status completed - Declaration Done is now available');
     } else {
-      const criticalField = selectedFile.transportMode === 'SEA'
-        ? 'Wharfage Date'
-        : 'Gate-in Date and Manifest Comparison Date';
-      toast.info(`Arrival dates saved. Fill ${criticalField} to enable Declaration Done`);
+      toast.info(`Arrival dates saved. Fill ${missingDates.join(', ')} to enable Declaration Done`);
     }
 
     setArrivalStatusDialogOpen(false);
@@ -498,6 +509,12 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
   };
   const handleDeclarationDone = () => {
     if (!selectedFile || !user) return;
+
+    const missingDates = getMissingDeclarationDates(selectedFile);
+    if (missingDates.length) {
+      toast.error(`Complete these dates before Declaration Done: ${missingDates.join(', ')}`);
+      return;
+    }
 
     if (!selectedFile.taxDocumentUrl) {
       toast.error('Please upload the tax documents before completing the declaration');
@@ -963,7 +980,8 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                                 (() => {
                                   // For SEA: Both tax and wharfage must be paid
                                   // For AIR/ROAD/RAIL: Only tax must be paid
-                                  const isReady = !!file.taxDocumentUrl && !!file.taxPaymentConfirmed &&
+                                  const missingDates = getMissingDeclarationDates(file);
+                                  const isReady = missingDates.length === 0 && !!file.taxDocumentUrl && !!file.taxPaymentConfirmed &&
                                                   (file.transportMode !== 'SEA' || (!!file.wharfageDocumentUrl && !!file.wharfagePaymentConfirmed));
                                   return (
                                     <Button 
@@ -976,6 +994,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                                       }}
                                       disabled={!isReady}
                                       title={
+                                        missingDates.length ? `Complete required dates: ${missingDates.join(', ')}` :
                                         !file.taxPaymentConfirmed ? 'Please confirm tax payment first' :
                                         (file.transportMode === 'SEA' && !file.wharfagePaymentConfirmed) ? 'Please confirm wharfage payment (SEA only)' :
                                         'Mark declaration as done'
@@ -1588,14 +1607,18 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
               <>
                 <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
                   <p className="text-sm font-medium text-blue-900">
-                    {selectedFile.transportMode === 'SEA' 
-                      ? '🚢 SEA Shipment - Wharfage Date is CRITICAL' 
-                      : '✈️ AIR Shipment - Gate-in and Manifest Comparison Dates are required'}
+                    {selectedFile.transportMode === 'SEA'
+                      ? '🚢 SEA Shipment - Carry In, Manifest Comparison, and Wharfage dates are required'
+                      : selectedFile.transportMode === 'AIR'
+                        ? '✈️ AIR Shipment - Gate-in and Manifest Comparison dates are required'
+                        : 'Shipment - Carry In and Manifest Comparison dates are required'}
                   </p>
                   <p className="text-xs text-blue-700 mt-1">
                     {selectedFile.transportMode === 'SEA'
-                      ? 'You can save other dates, but Declaration Done requires Wharfage Date. ETA/ETB are filled by Shipping Line Clerk.'
-                      : 'Declaration Done requires both Gate-in Date and Manifest Comparison Date. ETA is filled by the airline or operations team.'}
+                      ? 'Declaration Done is enabled after all three dates are recorded. ETA/ETB are filled by Shipping Line Clerk.'
+                      : selectedFile.transportMode === 'AIR'
+                        ? 'Declaration Done requires both dates. ETA is filled by the airline or operations team.'
+                        : 'Declaration Done requires both dates. ETA/ETB are filled by the relevant transport or operations team.'}
                   </p>
                 </div>
 
@@ -1613,7 +1636,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      <Label>Carry In Date</Label>
+                      <Label className="text-red-600 font-semibold">Carry In Date *</Label>
                       <Input
                         type="date"
                         value={arrivalDates.carryInDate || (selectedFile.carryInDate ? new Date(selectedFile.carryInDate).toISOString().slice(0, 10) : '')}
@@ -1623,25 +1646,25 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                   )}
 
                   <div className="space-y-2">
-                    <Label className={selectedFile.transportMode === 'AIR' ? 'text-red-600 font-semibold' : ''}>
-                      Manifest Comparison Date {selectedFile.transportMode === 'AIR' && '*'}
+                    <Label className="text-red-600 font-semibold">
+                      Manifest Comparison Date *
                     </Label>
                     <Input
                       type="date"
                       value={arrivalDates.manifestComparisonDate || (selectedFile.manifestComparisonDate ? new Date(selectedFile.manifestComparisonDate).toISOString().slice(0, 10) : '')}
                       onChange={(e) => setArrivalDates({ ...arrivalDates, manifestComparisonDate: e.target.value })}
-                      className={selectedFile.transportMode === 'AIR' ? 'border-red-300 focus:border-red-500' : ''}
+                      className="border-red-300 focus:border-red-500"
                     />
                   </div>
 
                   {selectedFile.transportMode === 'SEA' && (
                     <div className="space-y-2">
                       <Label className="text-red-600 font-semibold">
-                        Wharfage Date ⚠️ CRITICAL
+                        Wharfage Date *
                       </Label>
                       <Input
                         type="date"
-                        value={arrivalDates.wharfageDate}
+                        value={arrivalDates.wharfageDate || (selectedFile.wharfageDate ? new Date(selectedFile.wharfageDate).toISOString().slice(0, 10) : '')}
                         onChange={(e) => setArrivalDates({ ...arrivalDates, wharfageDate: e.target.value })}
                         className="border-red-300 focus:border-red-500"
                       />
@@ -1670,10 +1693,10 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                   </div>
                 )}
 
-                {selectedFile.arrivalStatusFilled && (
+                {getMissingDeclarationDates(selectedFile, arrivalDates).length === 0 && (
                   <div className="p-3 bg-green-50 rounded-lg border border-green-200">
                     <p className="text-sm text-green-700">
-                      ✓ Critical date filled - Declaration Done is available
+                      ✓ All required dates are filled - Declaration Done is available
                     </p>
                   </div>
                 )}
