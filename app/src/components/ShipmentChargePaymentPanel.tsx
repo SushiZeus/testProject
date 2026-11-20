@@ -10,6 +10,7 @@ import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { mockUsers } from '@/data/mockData';
 import type { ShipmentChargePaymentFlow, ShipmentChargeType, ShipmentFile } from '@/types';
+import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { toast } from 'sonner';
 
 interface Props {
@@ -37,7 +38,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
   const [proofFile, setProofFile] = useState<File | null>(null);
   const config = metadata[chargeType];
   const flow = (file[config.flowKey] || {}) as ShipmentChargePaymentFlow;
-  const isContactPerson = !!user && file.contactPersonId === user.id;
+  const isContactPerson = isDeclarationPaymentContact(user, file, flow.requestedBy);
   const canOperations = user?.role === 'operations_manager';
   const canCoo = user?.role === 'coo';
   const canFinance = user?.role === 'finance_manager';

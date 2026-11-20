@@ -51,8 +51,9 @@ import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatus, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
-import { createPdfFile } from '@/utils/createPdfFile';
+import { createBrandedPdfFile } from '@/utils/createBrandedPdfFile';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { getDeclarationPaymentContactIds } from '@/utils/declarationPaymentAccess';
 
 interface WorkloadCardProps {
   clerk: User;
@@ -146,6 +147,27 @@ const combinedDamageAnswer = (form?: CargoVerificationForm): VerificationAnswer 
 
 const combinedDamageRemarks = (form?: CargoVerificationForm) =>
   [form?.q1_remarks, form?.q6_remarks].filter(Boolean).join(' | ');
+
+const getVerificationQuestions = (file: ShipmentFile, form: CargoVerificationForm) => {
+  const showContainerQuestions = file.transportMode !== 'AIR' && file.seaFreightType !== 'LCL';
+  return [
+    { number: 1, prompt: 'Any damages internally/externally on the cargo?', answer: combinedDamageAnswer(form), remarks: combinedDamageRemarks(form) },
+    { number: 2, prompt: 'Are seals or packaging properly intact?', answer: form.q2_sealsIntact, remarks: form.q2_remarks },
+    { number: 3, prompt: 'Discrepancies in cargo quantity or references?', answer: form.q3_discrepancyQuantity, remarks: form.q3_remarks },
+    { number: 4, prompt: 'Same items as declared in customs entry?', answer: form.q4_sameItemsDeclared, remarks: form.q4_remarks },
+    { number: 5, prompt: 'All parts seen (spare parts, logo)?', answer: form.q5_allPartsSeen, remarks: form.q5_remarks },
+    { number: 6, prompt: 'Do goods need special attention (packaging)?', answer: form.q7_specialAttention, remarks: form.q7_remarks },
+    ...(showContainerQuestions ? [
+      { number: 7, prompt: 'Was container locked after verification?', answer: form.q8_containerLocked, remarks: form.q8_remarks },
+      { number: 8, prompt: 'Was seal fixed to container?', answer: form.q9_sealFixed, remarks: [form.q9_sealNumber ? `Seal number: ${form.q9_sealNumber}` : '', form.q9_remarks].filter(Boolean).join(' | ') },
+    ] : []),
+    { number: showContainerQuestions ? 9 : 7, prompt: 'Samples taken by the officer?', answer: form.q10_samplesTaken, remarks: [form.q10_quantity ? `Quantity: ${form.q10_quantity}` : '', form.q10_remarks].filter(Boolean).join(' | ') },
+  ];
+};
+
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[char]!));
 
 export function OperationsPage({ navigate }: OperationsPageProps) {
   const { user, hasPermission, canManipulateOperationsModule } = useAuthStore();
@@ -683,14 +705,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     );
 
     // Ask the file contact to choose the payer before sending an approval request.
-    addNotification({
-      userId: selectedFile.contactPersonId || '5',
+    getDeclarationPaymentContactIds(selectedFile).forEach((contactId) => addNotification({
+      userId: contactId,
       title: 'Port Charges Need a Payer',
       message: `Port Charges amount is ready for file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
       type: 'info',
       fileId: selectedFile.id,
       link: `/files/${selectedFile.id}`,
-    });
+    }));
 
     toast.success('Port Charges fund request sent to the contact person');
     setPortChargesDialogOpen(false);
@@ -732,14 +754,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     );
 
     // Ask the file contact to choose the payer before sending an approval request.
-    addNotification({
-      userId: selectedFile.contactPersonId || '5',
+    getDeclarationPaymentContactIds(selectedFile).forEach((contactId) => addNotification({
+      userId: contactId,
       title: 'Swissport Charges Need a Payer',
       message: `Swissport Charges amount is ready for file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
       type: 'info',
       fileId: selectedFile.id,
       link: `/files/${selectedFile.id}`,
-    });
+    }));
 
     toast.success('Swissport Charges fund request sent to the contact person');
     setSwissportChargesDialogOpen(false);
@@ -1066,38 +1088,25 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     let verificationDocument;
     try {
-      const reportQuestionLabels: Record<string, string> = {
-        q1_physicalDamage: '1. Any damages internally/externally on the cargo?',
-        q1_remarks: 'Question 1 remarks',
-        q2_sealsIntact: '2. Are seals or packaging properly intact?',
-        q2_remarks: 'Question 2 remarks',
-        q3_discrepancyQuantity: '3. Discrepancies in cargo quantity or references?',
-        q3_remarks: 'Question 3 remarks',
-        q4_sameItemsDeclared: '4. Same items as declared in customs entry?',
-        q4_remarks: 'Question 4 remarks',
-        q5_allPartsSeen: '5. All parts seen (spare parts, logo)?',
-        q5_remarks: 'Question 5 remarks',
-        q7_specialAttention: '6. Do goods need special attention (packaging)?',
-        q7_remarks: 'Question 6 remarks',
-        q8_containerLocked: '7. Was container locked after verification?',
-        q8_remarks: 'Question 7 remarks',
-        q9_sealFixed: '8. Was seal fixed to container?',
-        q9_sealNumber: 'Question 8 seal number',
-        q9_remarks: 'Question 8 remarks',
-        q10_samplesTaken: `${showContainerVerificationQuestions ? '9' : '7'}. Samples taken by officer?`,
-        q10_quantity: 'Samples quantity',
-        q10_remarks: 'Samples remarks',
-      };
+      const questionLines = getVerificationQuestions(selectedFile, completedForm).flatMap((question) => [
+        `${question.number}. ${question.prompt}`,
+        `Answer: ${question.answer || 'Not answered'}`,
+        ...(question.remarks.trim() ? [`Remarks: ${question.remarks.trim()}`] : []),
+        '',
+      ]);
       const reportLines = [
         'CARGO VERIFICATION FORM',
-        `Shipment: ${selectedFile.fileNumber}`,
+        `File: ${selectedFile.fileNumber}`,
         `Completed: ${new Date().toLocaleString()}`,
+        `${selectedFile.transportMode === 'AIR' ? 'Cargo handler' : 'Station (ICD)'}: ${completedForm.station}`,
+        `Verification officer: ${completedForm.verificationOfficer}`,
+        `TANSAD No: ${completedForm.tansadNo}`,
         '',
-        ...Object.entries(completedForm)
-          .filter(([field]) => !field.startsWith('q6_') && (showContainerVerificationQuestions || !field.startsWith('q8_') && !field.startsWith('q9_')))
-          .map(([field, value]) => `${reportQuestionLabels[field] || field.replace(/([A-Z])/g, ' $1').replace(/_/g, ' ')}: ${String(value ?? '')}`),
+        ...questionLines,
+        ...(completedForm.generalRemarks.trim() ? [`General remarks: ${completedForm.generalRemarks.trim()}`, ''] : []),
+        `Officer name: ${completedForm.officerName}`,
       ];
-      const reportFile = createPdfFile(`Cargo-Verification-${selectedFile.fileNumber}.pdf`, reportLines);
+      const reportFile = await createBrandedPdfFile(`Cargo-Verification-${selectedFile.fileNumber}.pdf`, reportLines);
       verificationDocument = await uploadDocument({
         file: reportFile,
         category: 'shipment',
@@ -1143,8 +1152,17 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
   const handlePrintVerificationForm = (file: ShipmentFile) => {
     const form = file.cargoVerificationForm;
-    const showContainerVerificationQuestions = file.transportMode !== 'AIR' && file.seaFreightType !== 'LCL';
+    if (!form) return;
     const yn = (v: VerificationAnswer) => v === 'YES' ? '☑ YES  ☐ NO' : v === 'NO' ? '☐ YES  ☑ NO' : '☐ YES  ☐ NO';
+    const questions = getVerificationQuestions(file, form);
+    const questionMarkup = questions.map((question) => `
+      <section class="question">
+        <div class="question-main"><span class="number">${question.number}</span><span class="prompt">${escapeHtml(question.prompt)}</span><span class="answer">${yn(question.answer)}</span></div>
+        ${question.remarks.trim() ? `<div class="remarks"><strong>Remarks</strong><span>${escapeHtml(question.remarks.trim())}</span></div>` : ''}
+      </section>`).join('');
+    const generalRemarksMarkup = form.generalRemarks.trim()
+      ? `<div class="general-remarks"><strong>General remarks</strong><p>${escapeHtml(form.generalRemarks.trim())}</p></div>`
+      : '';
     const printWindow = window.open('', '_blank');
     if (!printWindow) return;
     printWindow.document.write(`
@@ -1153,94 +1171,52 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 <head>
   <title>Cargo Verification Form - ${file.fileNumber}</title>
   <style>
-    body { font-family: Arial, sans-serif; font-size: 11px; margin: 20px; color: #000; }
-    .header { text-align: center; margin-bottom: 16px; }
-    .header h2 { font-size: 14px; font-weight: bold; text-decoration: underline; margin: 4px 0; }
-    .file-no { float: right; font-weight: bold; }
-    .row { display: flex; gap: 20px; margin-bottom: 6px; }
-    .field { flex: 1; border-bottom: 1px solid #000; padding-bottom: 2px; }
-    .field label { font-weight: bold; font-size: 10px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-    th, td { border: 1px solid #000; padding: 5px 7px; vertical-align: top; }
-    th { background: #f0f0f0; font-size: 10px; }
-    td { font-size: 10px; }
-    .sn { width: 30px; text-align: center; }
-    .area { width: 35%; }
-    .acceptable { width: 20%; }
-    .remarks-col { width: 35%; }
-    .footer { margin-top: 14px; }
-    .footer .line { border-bottom: 1px solid #000; margin-bottom: 8px; min-height: 18px; padding: 2px 0; font-size: 10px; }
-    .sig-row { display: flex; gap: 40px; margin-top: 10px; }
-    .sig-box { flex: 1; border-bottom: 1px solid #000; padding-bottom: 2px; }
-    .note { font-style: italic; font-size: 9px; margin-top: 8px; }
-    .assigned { margin-top: 14px; display: flex; gap: 40px; }
-    @media print { body { margin: 10px; } }
+    :root { color-scheme: light; }
+    body { font-family: Arial, Helvetica, sans-serif; font-size: 11px; margin: 24px auto; max-width: 900px; color: #24252b; }
+    .brand { display: flex; align-items: center; justify-content: center; padding: 8px 0 14px; border-bottom: 4px solid #f47721; }
+    .brand img { display: block; width: min(440px, 75vw); height: auto; object-fit: contain; }
+    .title-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 18px 0 14px; }
+    h1 { margin: 0; font-size: 19px; letter-spacing: .04em; color: #2b318e; }
+    .file-no { border-radius: 5px; background: #2b318e; color: #fff; padding: 8px 11px; font-size: 11px; font-weight: 700; }
+    .meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; margin: 0 0 18px; padding: 12px; border: 1px solid #dfe2f3; border-radius: 7px; background: #f7f8fc; }
+    .field { min-width: 0; padding: 4px 0; border-bottom: 1px solid #d9dce8; overflow-wrap: anywhere; }
+    .field strong { color: #2b318e; }
+    .questions { border-top: 1px solid #d9dce8; }
+    .question { break-inside: avoid; padding: 12px 8px; border-bottom: 1px solid #d9dce8; }
+    .question:nth-child(odd) { background: #fafbfe; }
+    .question-main { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: start; gap: 10px; }
+    .number { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: #fff0e5; color: #d45d0b; font-weight: 700; }
+    .prompt { padding-top: 4px; color: #2b318e; font-size: 11px; font-weight: 700; line-height: 1.5; }
+    .answer { padding: 4px 9px; border-radius: 4px; background: #eef0fb; color: #2b318e; font-weight: 700; white-space: nowrap; }
+    .remarks { display: flex; gap: 7px; margin: 8px 0 0 38px; color: #4b5563; line-height: 1.5; overflow-wrap: anywhere; }
+    .remarks strong, .general-remarks strong { flex: 0 0 auto; color: #d45d0b; }
+    .general-remarks { margin-top: 16px; padding: 11px 13px; border-left: 3px solid #f47721; background: #fff8f2; line-height: 1.5; }
+    .general-remarks p { margin: 5px 0 0; }
+    .signature { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; margin-top: 22px; }
+    .signature div { min-height: 28px; padding: 6px 0; border-bottom: 1px solid #818798; }
+    .signature strong { color: #2b318e; }
+    .note { margin-top: 16px; padding-top: 10px; border-top: 2px solid #f47721; color: #505466; font-size: 9px; line-height: 1.6; }
+    @media print { body { margin: 12mm auto; } .question, .meta, .brand { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+    @media (max-width: 600px) { body { margin: 12px; } .meta { grid-template-columns: 1fr; } .title-row { align-items: flex-start; flex-direction: column; } .question-main { grid-template-columns: 28px minmax(0, 1fr); } .answer { grid-column: 2; justify-self: start; } }
   </style>
 </head>
 <body>
-  <div class="header">
-    <div class="file-no">FILE NO: ${file.fileNumber}</div>
-    <h2>CARGO VERIFICATION FORM</h2>
+  <div class="brand"><img src="/dow-elef-logo-transparent.png" alt="Dow Elef International logo"></div>
+  <div class="title-row"><h1>CARGO VERIFICATION FORM</h1><div class="file-no">FILE NO: ${escapeHtml(file.fileNumber)}</div></div>
+  <div class="meta">
+    <div class="field"><strong>${file.transportMode === 'AIR' ? 'CARGO HANDLER' : 'STATION (ICD)'}:</strong> ${escapeHtml(form.station)}</div>
+    <div class="field"><strong>DATE:</strong> ${escapeHtml(form.verificationDate)}</div>
+    <div class="field"><strong>VERIFICATION OFFICER / TRA OFFICER:</strong> ${escapeHtml(form.verificationOfficer)}</div>
+    <div class="field"><strong>B/L, AWB NO:</strong> ${escapeHtml(file.blNumber || file.awbNumber || '')}</div>
+    <div class="field"><strong>CONTAINER/CHS NO:</strong> ${escapeHtml(file.containerNumbers || '')}</div>
+    <div class="field"><strong>CARGO DESCRIPTION:</strong> ${escapeHtml(file.cargoDescription || '')}</div>
+    <div class="field"><strong>CONSIGNEE:</strong> ${escapeHtml(file.client?.name || '')}</div>
+    <div class="field"><strong>TANSAD NO:</strong> ${escapeHtml(form.tansadNo)}</div>
   </div>
-  <div class="row">
-    <div class="field"><label>${file.transportMode === 'AIR' ? 'CARGO HANDLER:' : 'STATION (ICD):'}</label> ${form?.station || ''}</div>
-    <div class="field"><label>DATE:</label> ${form?.verificationDate || ''}</div>
-  </div>
-  <div class="row">
-    <div class="field"><label>VERIFICATION OFFICER / TRA OFFICER:</label> ${form?.verificationOfficer || ''}</div>
-  </div>
-  <div class="row">
-    <div class="field"><label>B/L, AWB NO:</label> ${file.blNumber || file.awbNumber || ''}</div>
-    <div class="field"><label>CONTAINER/CHS NO:</label> ${file.containerNumbers || ''}</div>
-  </div>
-  <div class="row">
-    <div class="field"><label>CARGO DESCRIPTION:</label> ${file.cargoDescription || ''}</div>
-  </div>
-  <div class="row">
-    <div class="field"><label>CONSIGNEE:</label> ${file.client?.name || ''}</div>
-    <div class="field"><label>TANSAD NO:</label> ${form?.tansadNo || ''}</div>
-  </div>
-
-  <table>
-    <thead>
-      <tr>
-        <th class="sn">S/N</th>
-        <th class="area">AREAS OF INSPECTION</th>
-        <th class="acceptable">ACCEPTABLE</th>
-        <th class="remarks-col">REMARKS<br><small>If any unacceptable condition is found, notify the office with immediate effect for a quick action to be taken.</small></th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr><td class="sn">1</td><td>Any damages internally/externally on the cargo?</td><td>${yn(combinedDamageAnswer(form))}</td><td>${combinedDamageRemarks(form)}</td></tr>
-      <tr><td class="sn">2</td><td>Are seals or packaging properly intact?</td><td>${yn(form?.q2_sealsIntact||'')}</td><td>${form?.q2_remarks||''}</td></tr>
-      <tr><td class="sn">3</td><td>Discrepancies in cargo quantity or references?</td><td>${yn(form?.q3_discrepancyQuantity||'')}</td><td>${form?.q3_remarks||''}</td></tr>
-      <tr><td class="sn">4</td><td>Same items as declared in the customs entry</td><td>${yn(form?.q4_sameItemsDeclared||'')}</td><td>${form?.q4_remarks||''}</td></tr>
-      <tr><td class="sn">5</td><td>All parts seen (spare parts, logo)</td><td>${yn(form?.q5_allPartsSeen||'')}</td><td>${form?.q5_remarks||''}</td></tr>
-      <tr><td class="sn">6</td><td>Do goods need any special attention e.g packaging?</td><td>${yn(form?.q7_specialAttention||'')}</td><td>${form?.q7_remarks||''}</td></tr>
-      ${showContainerVerificationQuestions ? `<tr><td class="sn">7</td><td>Was the container locked after verification?</td><td>${yn(form?.q8_containerLocked||'')}</td><td>${form?.q8_remarks||''}</td></tr>
-      <tr><td class="sn">8</td><td>Was the seal fixed to the container?<br><small>(State the seal number)</small></td><td>${yn(form?.q9_sealFixed||'')}<br><small>Seal No: ${form?.q9_sealNumber||''}</small></td><td>${form?.q9_remarks||''}</td></tr>` : ''}
-      <tr><td class="sn">${showContainerVerificationQuestions ? '9' : '7'}</td><td>Samples taken by the officer?<br><small>(state the quantity)</small></td><td>${yn(form?.q10_samplesTaken||'')}<br><small>Qty: ${form?.q10_quantity||''}</small></td><td>${form?.q10_remarks||''}</td></tr>
-    </tbody>
-  </table>
-
-  <div class="footer">
-    <div class="line"><b>REMARKS:</b> ${form?.generalRemarks||''}</div>
-    <div class="line">&nbsp;</div>
-    <div class="line">&nbsp;</div>
-    <div class="sig-row">
-      <div class="sig-box"><b>NAME:</b> ${form?.officerName||''}</div>
-      <div class="sig-box"><b>SIGN:</b> ___________________________</div>
-    </div>
-    <div class="note">
-      N/B: A copy of Bill of lading/ AWB, packing list, Customs entry should accompany verification process.<br>
-      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: Photos should be taken before, during and after the verification process<br>
-      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;: Cargo should be repacked and arranged properly after verification to avoid any damage.
-    </div>
-    <div class="assigned">
-      <div class="sig-box"><b>ASSIGNED BY:</b> ___________________________&nbsp;&nbsp;&nbsp;<b>SIGN:</b> ___________________________</div>
-    </div>
-    <div style="margin-top:8px;"><b>DATE:</b> ${form?.verificationDate||''}</div>
-  </div>
+  <div class="questions">${questionMarkup}</div>
+  ${generalRemarksMarkup}
+  <div class="signature"><div><strong>OFFICER NAME:</strong> ${escapeHtml(form.officerName)}</div><div><strong>OFFICER SIGNATURE:</strong> __________________________</div><div><strong>ASSIGNED BY:</strong> __________________________</div><div><strong>DATE:</strong> ${escapeHtml(form.verificationDate)}</div></div>
+  <div class="note">A copy of the Bill of Lading/AWB, packing list and Customs entry should accompany verification. Take photos before, during and after verification. Repack and arrange cargo properly after verification to prevent damage.</div>
   <script>window.onload = function(){ window.print(); }</script>
 </body>
 </html>`);

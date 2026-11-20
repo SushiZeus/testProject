@@ -35,6 +35,7 @@ import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { getDeclarationPaymentContactIds } from '@/utils/declarationPaymentAccess';
 
 interface ShippingLinePageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -276,18 +277,19 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
         doPaymentRequestStatus: 'PENDING',
         doPaymentRequestRequestedAt: new Date(),
         doPaymentRequestPaidAt: undefined,
+        deliveryOrderApplicationPayment: { status: 'PENDING_CONTACT_PERSON', requestedBy: user.id, requestedAt: new Date() },
       }
     );
 
     // Ask the file contact to choose the payer for the invoice.
-    addNotification({
-      userId: selectedFileForDoPayment.contactPersonId || '5',
+    getDeclarationPaymentContactIds(selectedFileForDoPayment).forEach((contactId) => addNotification({
+      userId: contactId,
       title: 'Delivery Order Payment Needs a Payer',
       message: `Delivery Order invoice for ${doPaymentForm.currency} ${amount.toLocaleString()} is ready on file ${selectedFileForDoPayment.fileNumber}. Select client or office payment in file details.`,
       type: 'info',
       fileId: selectedFileForDoPayment.id,
       link: `/files/${selectedFileForDoPayment.id}`,
-    });
+    }));
 
     toast.success('Delivery Order invoice uploaded - Waiting for payer selection');
     setDoPaymentRequestDialogOpen(false);
@@ -325,20 +327,20 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
         doChargesAmount: amount,
         doChargesCurrency: doChargesForm.currency,
         doChargesPaid: false,
-        deliveryOrderChargesPayment: undefined,
+        deliveryOrderChargesPayment: { status: 'PENDING_CONTACT_PERSON', requestedBy: user.id, requestedAt: new Date() },
         doChargesPaidAt: undefined,
       }
     );
 
     // Ask the selected file contact to choose the payer.
-    addNotification({
-      userId: selectedFile.contactPersonId || '5',
+    getDeclarationPaymentContactIds(selectedFile).forEach((contactId) => addNotification({
+      userId: contactId,
       title: 'Delivery Order Charges Need a Payer',
       message: `Delivery Order charges invoice for ${doChargesForm.currency} ${amount.toLocaleString()} is ready on file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
       type: 'info',
       fileId: selectedFile.id,
       link: `/files/${selectedFile.id}`,
-    });
+    }));
 
     toast.success('DO charges invoice uploaded - Waiting for payment confirmation');
     setDoChargesDialogOpen(false);

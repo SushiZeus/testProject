@@ -1109,7 +1109,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       ];
       chargeStages.forEach(({ label, flow, available }) => {
         if (!available || !flow?.status) return;
+        const assignedContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
         const assignedStage =
+          (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
           (user.role === 'operations_manager' && flow.status === 'OFFICE_PENDING_OPERATIONS') ||
           (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
           (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
@@ -1120,7 +1122,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           title: `${label} · ${file.fileNumber}`,
           fileId: file.id,
           fileNumber: file.fileNumber,
-          description: flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
+          description: flow.status === 'PENDING_CONTACT_PERSON' ? 'Select who will pay this charge'
+            : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment and share proof'
+              : flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
             : flow.status === 'OFFICE_PENDING_COO' ? 'COO review'
               : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Finance payment prioritization'
                 : flow.status === 'OFFICE_ON_QUEUE' ? (user.role === 'cashier' ? 'Queued · awaiting Finance Manager release' : 'Queue · Finance Manager decision required')
