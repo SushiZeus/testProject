@@ -1088,18 +1088,21 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         const flow = file[flowKey];
         if (!flow?.status) return;
         const isOwner = flow.requestedBy === user.id;
+        const isAssignedDeclarant = user.role === 'declarant' && (
+          file.assignedDeclarantId === user.id || file.declarationWorkStartedBy === user.id
+        );
         const assignedContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
         const roleStage =
-          (user.role === 'declaration_manager' && flow.status === 'PENDING_DECLARATION_MANAGER') ||
+          (user.role === 'declaration_manager' && ['PENDING_DECLARATION_MANAGER', 'CLIENT_PROOF_SUBMITTED'].includes(flow.status)) ||
           (['documentation_officer', 'declarant', 'contact_person'].includes(user.role) && assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
-          (isOwner && flow.status === 'CLIENT_PROOF_SUBMITTED') ||
+          ((isOwner || isAssignedDeclarant) && flow.status === 'CLIENT_PROOF_SUBMITTED') ||
           (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
           (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
           (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(flow.status));
         if (!roleStage) return;
         const action = flow.status === 'PENDING_CONTACT_PERSON' ? 'Select payer'
-          : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Share client payment proof'
-            : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Acknowledge client payment'
+          : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment; proof is optional'
+            : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Confirm reported client payment'
               : flow.status === 'PENDING_DECLARATION_MANAGER' ? 'Review declaration request'
                 : flow.status === 'OFFICE_PENDING_COO' ? 'Review office payment'
               : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Queue, pay, or approve for Cashier'
@@ -1138,7 +1141,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           fileId: file.id,
           fileNumber: file.fileNumber,
           description: flow.status === 'PENDING_CONTACT_PERSON' ? 'Select who will pay this charge'
-            : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment and share proof'
+            : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment; proof is optional'
               : flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
             : flow.status === 'OFFICE_PENDING_COO' ? 'COO review'
               : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Finance payment prioritization'

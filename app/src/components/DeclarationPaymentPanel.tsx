@@ -32,17 +32,18 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const paidKey = isTax ? 'taxPaymentConfirmed' : 'wharfagePaymentConfirmed';
   const paidAtKey = isTax ? 'taxPaymentConfirmedAt' : 'wharfagePaymentConfirmedAt';
   const flow = (file[flowKey] || {}) as DeclarationPaymentFlow;
-  const isWorkOwner = !!user && (
+  const isWorkOwner = !!user && user.role === 'declarant' && (
     file.declarationWorkStartedBy
       ? file.declarationWorkStartedBy === user.id
-      : user.role === 'declarant'
-        ? !file.assignedDeclarantId || file.assignedDeclarantId === user.id
-        : user.role === 'declaration_manager'
+      : !file.assignedDeclarantId || file.assignedDeclarantId === user.id
   );
-  const isPaymentRequestSubmitter = !!user && (
-    flow.requestedBy
-      ? flow.requestedBy === user.id
-      : user.role === 'declarant' || user.role === 'declaration_manager'
+  const canConfirmClientPayment = !!user && (
+    user.role === 'declaration_manager' ||
+    user.role === 'declarant' && (
+      flow.requestedBy === user.id ||
+      file.assignedDeclarantId === user.id ||
+      file.declarationWorkStartedBy === user.id
+    )
   );
   // Some older/imported files have the contact stored only as an embedded user,
   // while newly assigned files use contactPersonId. If no contact is assigned,
@@ -102,20 +103,18 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     if (!note) return toast.error('Add a comment before deciding');
     const nextFlow: DeclarationPaymentFlow = {
       ...flow,
-      status: approve ? (flow.payer === 'OFFICE' ? 'OFFICE_PENDING_COO' : 'CLIENT_PAYMENT_PENDING') : 'REJECTED',
+      status: approve ? (flow.payer === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'OFFICE_PENDING_COO') : 'REJECTED',
       declarationManagerComment: note,
       declarationManagerReviewedBy: user.id,
       declarationManagerReviewedAt: new Date(),
       rejectedByRole: approve ? undefined : user.role,
     };
     saveFlow(nextFlow);
-    if (approve && flow.payer === 'CLIENT') notifyContact(`Declaration Manager approved the ${title.toLowerCase()} request for file ${file.fileNumber}. Upload the client's payment proof when paid.`, 'info');
+    if (approve && flow.payer === 'CLIENT') notifyContact(`The ${title.toLowerCase()} request was approved. Once the client pays, report ${title.toUpperCase()} PAID; proof is optional.`, 'info');
     else if (approve) notifyRole('coo', `Declaration Manager approved the office ${title.toLowerCase()} payment request for file ${file.fileNumber}. Please review it.`, 'warning');
     else if (flow.requestedBy) addNotification({ userId: flow.requestedBy, title: `${title} payment request rejected`, message: `Declaration Manager rejected file ${file.fileNumber}: ${note}`, type: 'warning', fileId: file.id, link: `/files/${file.id}` });
     setComment('');
-    toast.success(approve
-      ? flow.payer === 'OFFICE' ? 'Approved; sent to the COO' : 'Approved; returned to the contact person for payment proof'
-      : 'Payment request rejected');
+    toast.success(approve ? flow.payer === 'CLIENT' ? 'Approved; returned to the contact person' : 'Approved; sent to the COO' : 'Payment request rejected');
   };
 
   const selectPayer = () => {
@@ -123,29 +122,38 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     const nextFlow: DeclarationPaymentFlow = {
       ...flow,
       payer: payerChoice,
-      status: 'PENDING_DECLARATION_MANAGER',
+      status: payerChoice === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'PENDING_DECLARATION_MANAGER',
     };
     saveFlow(nextFlow);
-    notifyRole('declaration_manager', `The contact person selected ${payerChoice.toLowerCase()} payment for ${title.toLowerCase()} on file ${file.fileNumber}. Review and approve or reject the request.`, 'warning');
-    toast.success('Payer selection sent to the Declaration Manager');
+    if (payerChoice === 'OFFICE') {
+      notifyRole('declaration_manager', `The contact person selected office payment for ${title.toLowerCase()} on file ${file.fileNumber}. Review and approve or reject the request.`, 'warning');
+      toast.success('Office payer selection sent to the Declaration Manager');
+    } else {
+      if (flow.requestedBy) addNotification({ userId: flow.requestedBy, title: `${title} payer selected`, message: `The contact person selected client payment for ${file.fileNumber}. Once paid, the contact person can report ${title.toUpperCase()} PAID; proof is optional.`, type: 'info', fileId: file.id, link: '/declaration' });
+      toast.success('Client selected as payer. Confirm paid when the client payment is received.');
+    }
   };
 
-  const submitClientProof = async () => {
-    if (!user || !isContact || !proofFile) return;
+  const reportClientPayment = async () => {
+    if (!user || !isContact || status !== 'CLIENT_PAYMENT_PENDING') return;
     try {
-      const document = await uploadDocument({
-        file: proofFile,
-        category: 'shipment',
-        subCategory: `${kind.toLowerCase()}_payment_proof`,
-        relatedFileId: file.id,
-        description: `${title} payment proof for ${file.fileNumber}`,
-        visibility: 'public',
-      }, user.id);
-      saveFlow({ ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl: document.fileUrl, clientPaidAt: new Date() });
-      if (flow.requestedBy) addNotification({ userId: flow.requestedBy, title: `${title} proof received`, message: `The contact person uploaded payment proof for ${file.fileNumber}. Verify it and acknowledge ${title.toUpperCase()} PAID.`, type: 'warning', fileId: file.id, link: '/declaration' });
-      notifyRole('declaration_manager', `Client payment proof for ${title.toLowerCase()} on ${file.fileNumber} is awaiting declaration clerk acknowledgement.`, 'info');
+      let clientPaymentProofUrl = flow.clientPaymentProofUrl;
+      if (proofFile) {
+        const document = await uploadDocument({
+          file: proofFile,
+          category: 'shipment',
+          subCategory: `${kind.toLowerCase()}_payment_proof`,
+          relatedFileId: file.id,
+          description: `${title} payment proof for ${file.fileNumber}`,
+          visibility: 'public',
+        }, user.id);
+        clientPaymentProofUrl = document.fileUrl;
+      }
+      saveFlow({ ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl, clientPaidAt: new Date() });
+      if (flow.requestedBy) addNotification({ userId: flow.requestedBy, title: `${title} payment reported`, message: `The contact person reported ${title.toUpperCase()} PAID for ${file.fileNumber}.${clientPaymentProofUrl ? ' Payment proof is attached.' : ''} Please confirm the payment.`, type: 'warning', fileId: file.id, link: '/declaration' });
+      notifyRole('declaration_manager', `The contact person reported client ${title.toLowerCase()} payment for ${file.fileNumber}.${clientPaymentProofUrl ? ' Proof is attached.' : ''} Confirm whether the payment is paid.`, 'warning');
       setProofFile(null);
-      toast.success('Payment proof shared with the declaration team');
+      toast.success(`${title} payment reported. It is waiting for declaration confirmation.`);
     } catch {
       toast.error('Could not save the payment proof. Try a smaller file.');
     }
@@ -252,7 +260,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     PENDING_DECLARATION_MANAGER: 'Pending · Declaration Manager',
     PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Pending · Documentation Officer' : 'Pending · Assigned Declarant',
     CLIENT_PAYMENT_PENDING: 'Awaiting Client Payment',
-    CLIENT_PROOF_SUBMITTED: 'Pending · Clerk Acknowledgement',
+    CLIENT_PROOF_SUBMITTED: 'Pending · Declaration Confirmation',
     OFFICE_PENDING_COO: 'Pending · COO',
     OFFICE_PENDING_FINANCE: 'Pending · Finance Manager',
     OFFICE_ON_QUEUE: 'Queued · Finance Manager',
@@ -263,8 +271,8 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const pendingActionLabel: Record<string, string> = {
     PENDING_DECLARATION_MANAGER: 'Next approver: Declaration Manager',
     PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Next action: Documentation Officer selects payer' : 'Next action: Assigned Declarant selects payer',
-    CLIENT_PAYMENT_PENDING: 'Next action: Client payment and proof submission',
-    CLIENT_PROOF_SUBMITTED: 'Next action: Declaration clerk acknowledges the proof',
+    CLIENT_PAYMENT_PENDING: 'Next action: Client payment; report paid with optional proof',
+    CLIENT_PROOF_SUBMITTED: 'Next action: Declaration Clerk/Declarant or Manager confirms payment',
     OFFICE_PENDING_COO: 'Next approver: COO',
     OFFICE_PENDING_FINANCE: 'Next approver: Finance Manager',
     OFFICE_ON_QUEUE: user?.role === 'cashier' ? 'Queued · Finance Manager must release this request before payment' : 'Next action: Finance Manager releases or pays this queued request',
@@ -315,9 +323,9 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         <div className="space-y-2"><p className="font-medium">Who will pay this charge?</p><label className="flex items-center gap-2"><input type="radio" name={`${file.id}-${kind}-payer`} checked={payerChoice === 'CLIENT'} onChange={() => setPayerChoice('CLIENT')} />Client pays</label><label className="flex items-center gap-2"><input type="radio" name={`${file.id}-${kind}-payer`} checked={payerChoice === 'OFFICE'} onChange={() => setPayerChoice('OFFICE')} />Office pays</label><Button size="sm" disabled={!payerChoice} onClick={selectPayer}>Continue</Button></div>
       )}
       {status === 'CLIENT_PAYMENT_PENDING' && isContact && (
-        <div className="space-y-2"><Label>Upload client payment proof</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" disabled={!proofFile} onClick={submitClientProof}><Send className="mr-2 h-4 w-4" />Share proof</Button></div>
+        <div className="space-y-2"><Label>Client payment proof (optional)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><p className="text-xs text-slate-500">You can report the payment as paid without attaching proof.</p><Button size="sm" onClick={reportClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button></div>
       )}
-      {status === 'CLIENT_PROOF_SUBMITTED' && isPaymentRequestSubmitter && <Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button>}
+      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported the client payment as made. Confirm the payment to complete this stage.</p><Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />Confirm {kind === 'TAX' ? 'TAX' : 'WHARFAGE'} PAID</Button></div>}
       {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && (
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false)}>Reject</Button></div></div>
       )}

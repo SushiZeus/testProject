@@ -111,7 +111,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     if (status === 'PENDING_DECLARATION_MANAGER') return 'PENDING DECLARATION MANAGER';
     if (status === 'PENDING_CONTACT_PERSON') return file.transportMode === 'AIR' ? 'PENDING DOCUMENTATION OFFICER' : 'PENDING ASSIGNED DECLARANT';
     if (status === 'CLIENT_PAYMENT_PENDING') return 'WAITING FOR CLIENT PAYMENT';
-    if (status === 'CLIENT_PROOF_SUBMITTED') return 'PENDING CLERK ACKNOWLEDGEMENT';
+    if (status === 'CLIENT_PROOF_SUBMITTED') return 'PENDING DECLARATION CONFIRMATION';
     if (status === 'OFFICE_PENDING_COO') return 'PENDING COO';
     if (status === 'OFFICE_PENDING_FINANCE') return 'PENDING FINANCE MANAGER';
     if (status === 'OFFICE_ON_QUEUE') return 'ON PAYMENT QUEUE · FINANCE MANAGER';
@@ -180,8 +180,8 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
     const next = status === 'PENDING_DECLARATION_MANAGER' ? 'Declaration Manager approval'
       : status === 'PENDING_CONTACT_PERSON' ? (file.transportMode === 'AIR' ? 'Documentation Officer payer selection' : 'Assigned Declarant payer selection')
         : status === 'REJECTED' ? 'work owner resubmission after rejection'
-        : status === 'CLIENT_PAYMENT_PENDING' ? 'client payment and proof submission'
-          : status === 'CLIENT_PROOF_SUBMITTED' ? 'Declaration clerk proof acknowledgement'
+        : status === 'CLIENT_PAYMENT_PENDING' ? 'contact person payment confirmation (proof optional)'
+          : status === 'CLIENT_PROOF_SUBMITTED' ? 'declaration clerk/declarant or manager payment confirmation'
             : status === 'OFFICE_PENDING_COO' ? 'COO approval'
               : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager payment decision'
                 : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager release or payment'
@@ -191,7 +191,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
   };
   const chargeAction = (title: string, status?: string) => {
     const next = status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
-      : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person payment confirmation and proof'
+      : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person payment confirmation (proof optional)'
       : status === 'REJECTED' ? 'Contact Person request resubmission after rejection'
       : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
         : status === 'OFFICE_PENDING_COO' ? 'COO approval'
