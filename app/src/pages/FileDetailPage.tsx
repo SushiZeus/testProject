@@ -99,6 +99,27 @@ function TimelineItem({ status, title, description, timestamp, user, isLast, isA
   );
 }
 
+function VerificationPhoto({ photoUrl, index }: { photoUrl: string; index: number }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="w-full h-full min-h-40 flex items-center justify-center p-4 text-center text-sm text-gray-500">
+        Photo preview unavailable. This may be an older temporary upload link.
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={photoUrl}
+      alt={`Verification photo ${index + 1}`}
+      className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
+      onClick={() => window.open(photoUrl, '_blank')}
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
 interface DocumentCardProps {
   document: ShippingDocument;
 }
@@ -186,7 +207,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
       ['Proforma Invoice', file.proformaInvoiceUrl], ['Client Invoice', file.clientInvoiceUrl],
       ['Wharfage Documents', file.wharfageDocumentUrl], ['Release Order', file.releaseOrderUrl],
       ['Permit Invoice', file.permitInvoiceUrl], ['Permit Document', file.permitDocumentUrl],
-      ['Delivery Order Invoice', file.deliveryOrderInvoiceUrl], ['Delivery Order', file.deliveryOrderDocumentUrl],
+      ['Delivery Order Invoice', file.deliveryOrderInvoiceUrl], ['Delivery Order', file.deliveryOrderDocumentUrl], ['Drop Off Document', file.dropOffDocumentUrl],
       ['Delivery Order Payment Invoice', file.doPaymentRequestInvoiceUrl], ['Delivery Order Charges Invoice', file.doChargesInvoiceUrl],
       ['Port Charges Invoice', file.portChargesInvoiceUrl], ['Port Charges', file.portChargesUrl],
       ['Swissport Charges', file.swissportChargesUrl], ['Cargo Verification Form', file.cargoVerificationDocumentUrl],
@@ -351,7 +372,6 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
         {file.transportMode === 'SEA' && hasPortChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
         {file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
         {file.transportMode === 'SEA' && file.doPaymentRequestInvoiceUrl && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER_APPLICATION" invoiceUrl={file.doPaymentRequestInvoiceUrl} amount={file.doPaymentRequestAmount} currency={file.doPaymentRequestCurrency} />}
-        {file.transportMode === 'SEA' && file.doChargesInvoiceUrl && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER" invoiceUrl={file.doChargesInvoiceUrl} amount={file.doChargesAmount} currency={file.doChargesCurrency} />}
       </div>
 
       {(file.proformaInvoiceValue != null || file.clientInvoiceAmount != null) && (
@@ -567,12 +587,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                           {file.verificationPhotos.map((photoUrl: string, index: number) => (
                             <div key={index} className="relative group">
                               <div className="aspect-square rounded-lg overflow-hidden bg-gray-100 border-2 border-gray-200 hover:border-blue-400 transition-colors">
-                                <img 
-                                  src={photoUrl} 
-                                  alt={`Verification photo ${index + 1}`}
-                                  className="w-full h-full object-cover cursor-pointer hover:scale-105 transition-transform"
-                                  onClick={() => window.open(photoUrl, '_blank')}
-                                />
+                                <VerificationPhoto photoUrl={photoUrl} index={index} />
                               </div>
                               <div className="absolute top-2 right-2 bg-black/60 text-white text-xs px-2 py-1 rounded">
                                 {index + 1}/{file.verificationPhotos?.length || 0}

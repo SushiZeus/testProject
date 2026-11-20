@@ -69,18 +69,11 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     invoiceFile: null as File | null,
   });
 
-  // NEW: DO Charges Form (separate from DO payment)
-  const [doChargesForm, setDoChargesForm] = useState({
-    invoiceFile: null as File | null,
-    amount: '',
-    currency: 'TZS',
-  });
-  const [doChargesDialogOpen, setDoChargesDialogOpen] = useState(false);
-
   const [etaEtbForm, setEtaEtbForm] = useState({ eta: '', etb: '' });
   const [deliveryOrderForm, setDeliveryOrderForm] = useState({
     invoiceFile: null as File | null,
     documentFile: null as File | null,
+    dropOffFile: null as File | null,
   });
   const [shippingDetailsForm, setShippingDetailsForm] = useState({
     containerNumbers: '',
@@ -97,7 +90,6 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     if (activeTab === 'import') return file.shipmentType === 'IMPORT';
     if (activeTab === 'export') return file.shipmentType === 'EXPORT';
     if (activeTab === 'waiting_do') return !file.deliveryOrderDocumentUrl;
-    if (activeTab === 'processing_do') return !!file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus !== 'PAID';
     return true;
   });
 
@@ -106,7 +98,6 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     imports: seaShipments.filter(f => f.shipmentType === 'IMPORT').length,
     exports: seaShipments.filter(f => f.shipmentType === 'EXPORT').length,
     waitingDO: seaShipments.filter(f => !f.deliveryOrderDocumentUrl).length,
-    processingDO: seaShipments.filter(f => !!f.doPaymentRequestInvoiceUrl && f.doPaymentRequestStatus !== 'PAID').length,
   };
 
   const handleEtaEtbSubmit = () => {
@@ -148,12 +139,16 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     }
 
     const uploadedDocument = await uploadDocument({ file: deliveryOrderForm.documentFile, category: 'shipment', subCategory: 'delivery_order', relatedFileId: selectedFile.id, description: `Delivery Order for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
+    const dropOffDocument = deliveryOrderForm.dropOffFile
+      ? await uploadDocument({ file: deliveryOrderForm.dropOffFile, category: 'shipment', subCategory: 'drop_off', relatedFileId: selectedFile.id, description: `Drop Off document for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id)
+      : undefined;
     updateFileStatus(
       selectedFile.id,
       selectedFile.status,
       user.id,
       {
         deliveryOrderDocumentUrl: uploadedDocument.fileUrl,
+        ...(dropOffDocument ? { dropOffDocumentUrl: dropOffDocument.fileUrl } : {}),
         deliveryOrderSubmittedAt: new Date(),
       }
     );
@@ -182,7 +177,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
 
     toast.success('Delivery order submitted successfully - Now available in Operations');
     setDeliveryOrderDialogOpen(false);
-    setDeliveryOrderForm({ invoiceFile: null, documentFile: null });
+    setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
     setSelectedFile(null);
   };
 
@@ -297,57 +292,6 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     setSelectedFileForDoPayment(null);
   };
 
-  // NEW: Handle DO Charges Upload
-  const handleDoChargesUpload = async () => {
-    if (!selectedFile || !user) return;
-    if (selectedFile.deliveryOrderSubmittedAt || selectedFile.status === 'DELIVERY_ORDER_SUBMITTED') {
-      toast.error('DO Charges can no longer be uploaded after the Delivery Order is submitted');
-      setDoChargesDialogOpen(false);
-      return;
-    }
-
-    const amount = parseFloat(doChargesForm.amount);
-    if (isNaN(amount) || amount <= 0) {
-      toast.error('Please enter a valid amount');
-      return;
-    }
-
-    if (!doChargesForm.invoiceFile) {
-      toast.error('Please upload the DO charges invoice');
-      return;
-    }
-
-    const invoice = await uploadDocument({ file: doChargesForm.invoiceFile, category: 'shipment', subCategory: 'delivery_order_charges_invoice', relatedFileId: selectedFile.id, description: `Delivery Order Charges invoice for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
-    updateFileStatus(
-      selectedFile.id,
-      selectedFile.status,
-      user.id,
-      {
-        doChargesInvoiceUrl: invoice.fileUrl,
-        doChargesAmount: amount,
-        doChargesCurrency: doChargesForm.currency,
-        doChargesPaid: false,
-        deliveryOrderChargesPayment: { status: 'PENDING_CONTACT_PERSON', requestedBy: user.id, requestedAt: new Date() },
-        doChargesPaidAt: undefined,
-      }
-    );
-
-    // Ask the selected file contact to choose the payer.
-    getDeclarationPaymentContactIds(selectedFile).forEach((contactId) => addNotification({
-      userId: contactId,
-      title: 'Delivery Order Charges Need a Payer',
-      message: `Delivery Order charges invoice for ${doChargesForm.currency} ${amount.toLocaleString()} is ready on file ${selectedFile.fileNumber}. Select client or office payment in file details.`,
-      type: 'info',
-      fileId: selectedFile.id,
-      link: `/files/${selectedFile.id}`,
-    }));
-
-    toast.success('DO charges invoice uploaded - Waiting for payment confirmation');
-    setDoChargesDialogOpen(false);
-    setDoChargesForm({ invoiceFile: null, amount: '', currency: 'TZS' });
-    setSelectedFile(null);
-  };
-
   // NEW: Handle DO Charges Payment Confirmation
   return (
     <div className="space-y-6">
@@ -418,29 +362,15 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
             </div>
           </CardContent>
         </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-orange-100 rounded-lg flex items-center justify-center">
-                <CheckCircle className="w-5 h-5 text-orange-600" />
-              </div>
-              <div>
-                <p className="text-2xl font-bold">{stats.processingDO}</p>
-                <p className="text-sm text-gray-500">Processing D.O</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
       </div>
 
       {/* Tabs and Files Table */}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-5 h-auto">
+        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 h-auto">
           <TabsTrigger value="all">All SEA</TabsTrigger>
           <TabsTrigger value="import">Imports</TabsTrigger>
           <TabsTrigger value="export">Exports</TabsTrigger>
           <TabsTrigger value="waiting_do">Waiting D.O</TabsTrigger>
-          <TabsTrigger value="processing_do">Processing D.O</TabsTrigger>
         </TabsList>
 
         <TabsContent value={activeTab} className="mt-6">
@@ -610,38 +540,9 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                               )}
 
                               {/* DO Submitted Badge */}
-                              {file.deliveryOrderSubmittedAt && !file.doChargesInvoiceUrl && (
+                              {file.deliveryOrderSubmittedAt && (
                                 <Badge variant="secondary" className="bg-green-100 text-green-700 text-xs">
                                   ✓ DO Submitted
-                                </Badge>
-                              )}
-
-                              {/* Upload DO Charges before the Delivery Order is submitted */}
-                              {!file.deliveryOrderSubmittedAt && file.doPaymentRequestStatus === 'PAID' && !file.doChargesInvoiceUrl && (
-                                <Button 
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => { setSelectedFile(file); setDoChargesDialogOpen(true); }}
-                                  className="border-purple-300 text-purple-600 hover:bg-purple-50"
-                                >
-                                  <Upload className="w-3 h-3 mr-1" />
-                                  Upload DO Charges
-                                </Button>
-                              )}
-
-                              {/* DO Charges Pending Payment Badge */}
-                              {file.doChargesInvoiceUrl && !file.doChargesPaid && (
-                                <Badge variant="secondary" className="bg-amber-100 text-amber-700 text-xs">
-                                  DO Charges Pending Payment
-                                </Badge>
-                              )}
-
-                              {file.doChargesInvoiceUrl && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER" invoiceUrl={file.doChargesInvoiceUrl} amount={file.doChargesAmount} currency={file.doChargesCurrency} />}
-
-                              {/* DO Charges Paid Badge */}
-                              {file.doChargesPaid && (
-                                <Badge variant="secondary" className="bg-green-100 text-green-700 text-xs">
-                                  ✓ DO Charges Paid
                                 </Badge>
                               )}
 
@@ -892,12 +793,29 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                 </label>
               </div>
             </div>
+            <div className="space-y-2">
+              <Label>Drop Off Document (optional)</Label>
+              <div className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-blue-400 transition-colors cursor-pointer">
+                <input
+                  type="file"
+                  onChange={(e) => setDeliveryOrderForm({ ...deliveryOrderForm, dropOffFile: e.target.files?.[0] || null })}
+                  className="hidden"
+                  id="do-drop-off-document-upload"
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                />
+                <label htmlFor="do-drop-off-document-upload" className="cursor-pointer">
+                  <Upload className="w-6 h-6 mx-auto mb-2 text-gray-400" />
+                  <p className="text-sm text-gray-500">{deliveryOrderForm.dropOffFile?.name || 'Click to upload Drop Off document'}</p>
+                  <p className="text-xs text-gray-400 mt-1">Optional · PDF, DOC, or image</p>
+                </label>
+              </div>
+            </div>
           </div>
 
           <DialogFooter>
             <Button variant="outline" onClick={() => {
               setDeliveryOrderDialogOpen(false);
-              setDeliveryOrderForm({ invoiceFile: null, documentFile: null });
+              setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
             }}>
               Cancel
             </Button>
@@ -1121,105 +1039,6 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
         </DialogContent>
       </Dialog>
 
-      {/* DO Charges Upload Dialog - NEW: Phase 2 */}
-      <Dialog open={doChargesDialogOpen} onOpenChange={setDoChargesDialogOpen}>
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle>Upload DO Charges Invoice</DialogTitle>
-            <DialogDescription>
-              {selectedFile && `Upload DO charges invoice for file ${selectedFile.fileNumber}`}
-            </DialogDescription>
-          </DialogHeader>
-          
-          <div className="space-y-4 py-4">
-            <div className="flex items-center gap-3 p-3 bg-blue-50 rounded-lg border border-blue-200">
-              <FileText className="w-6 h-6 text-blue-600 flex-shrink-0" />
-              <p className="text-sm text-blue-700">
-                Upload the invoice for DO charges (separate from DO payment). Finance will confirm payment after upload.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              <Label>DO Charges Invoice *</Label>
-              <div className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-blue-400 transition-colors cursor-pointer">
-                <input
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      setDoChargesForm({ ...doChargesForm, invoiceFile: file });
-                    }
-                  }}
-                  className="hidden"
-                  id="do-charges-invoice-upload"
-                />
-                <label htmlFor="do-charges-invoice-upload" className="cursor-pointer">
-                  <Upload className="w-8 h-8 mx-auto text-gray-400 mb-2" />
-                  <p className="text-sm text-gray-600">
-                    {doChargesForm.invoiceFile ? doChargesForm.invoiceFile.name : 'Click to upload DO charges invoice'}
-                  </p>
-                  <p className="text-xs text-gray-400 mt-1">
-                    PDF, JPG, or PNG (max 10MB)
-                  </p>
-                </label>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Amount *</Label>
-                <Input
-                  type="number"
-                  placeholder="0.00"
-                  value={doChargesForm.amount}
-                  onChange={(e) => setDoChargesForm({ ...doChargesForm, amount: e.target.value })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Currency *</Label>
-                <Select 
-                  value={doChargesForm.currency} 
-                  onValueChange={(v: string) => setDoChargesForm({ ...doChargesForm, currency: v })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="TZS">TZS</SelectItem>
-                    <SelectItem value="USD">USD</SelectItem>
-                    <SelectItem value="EUR">EUR</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            <div className="p-3 bg-amber-50 rounded-lg border border-amber-200">
-              <p className="text-sm text-amber-700">
-                After upload, Finance Manager or Cashier will confirm payment by clicking "DO CHARGES PAID" button.
-              </p>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button variant="outline" onClick={() => {
-              setDoChargesDialogOpen(false);
-              setDoChargesForm({ invoiceFile: null, amount: '', currency: 'TZS' });
-              setSelectedFile(null);
-            }}>
-              Cancel
-            </Button>
-            <Button 
-              onClick={handleDoChargesUpload}
-              disabled={!doChargesForm.amount || !doChargesForm.invoiceFile}
-              className="bg-purple-600 hover:bg-purple-700 text-white"
-            >
-              <Upload className="w-4 h-4 mr-2" />
-              Upload DO Charges Invoice
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

@@ -42,13 +42,13 @@ import { useFileStore } from '@/store/fileStore';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useDocumentStore } from '@/store/documentStore';
-import type { ShipmentFile, User, CargoVerificationForm, VerificationAnswer } from '@/types';
+import type { FileStatus, ShipmentFile, User, CargoVerificationForm, VerificationAnswer } from '@/types';
 import type { AppRoute } from '@/App';
 import { mockUsers, getOperationClerkWorkload } from '@/data/mockData';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
+import { getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 import { createBrandedPdfFile } from '@/utils/createBrandedPdfFile';
@@ -169,6 +169,15 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]!));
 
+const getOperationsFileStatuses = (file: ShipmentFile): FileStatus[] => {
+  const current = getShipmentDisplayStatus(file);
+  const primary = (current === 'RELEASE_ORDER_RECEIVED' && file.transportMode === 'SEA' && file.releaseOrderUrl && !file.deliveryOrderDocumentUrl
+    ? 'WAITING_FOR_DELIVERY_ORDER'
+    : current) as FileStatus;
+  const additional = getShipmentDisplayStatuses(file).filter((status) => status !== current && status !== primary) as FileStatus[];
+  return [primary, ...additional];
+};
+
 export function OperationsPage({ navigate }: OperationsPageProps) {
   const { user, hasPermission, canManipulateOperationsModule } = useAuthStore();
   const { files, assignOperationClerk, updateFileStatus, addDocument } = useFileStore();
@@ -200,6 +209,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   const [deliveryOrderForm, setDeliveryOrderForm] = useState({
     invoiceFile: null as File | null,
     documentFile: null as File | null,
+    dropOffFile: null as File | null,
   });
 
   const [permitForm, setPermitForm] = useState({
@@ -256,7 +266,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     !!file.deliveryOrderPaymentsDoneAt ||
     !!file.deliveryOrderPaidAt ||
     !!file.deliveryOrderApplicationPayment && file.deliveryOrderApplicationPayment.status === 'PAID';
-  const canUploadPortCharges = (file: ShipmentFile) => hasDeliveryOrder(file) && hasDeliveryOrderPayment(file);
+  const canUploadPortCharges = (file: ShipmentFile) => hasReleaseOrder(file) && hasDeliveryOrder(file);
   const canUploadAirReleaseOrder = (file: ShipmentFile) => file.transportMode !== 'AIR' || (!!file.taxPaymentConfirmed && !!file.swissportChargesPaidAt);
   const airReleaseOrderBlockReason = (file: ShipmentFile) =>
     !file.taxPaymentConfirmed ? 'Waiting for taxes to be paid' :
@@ -310,6 +320,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     f.status === 'RELEASE_ORDER_RECEIVED' ||
     f.status === 'WAITING_FOR_DELIVERY_ORDER' ||
     f.status === 'DELIVERY_ORDER_SUBMITTED' ||
+    f.status === 'DELIVERY_ORDER_PAYMENTS_DONE' ||
     f.status === 'RECEIVED_BY_CLERK' ||
     f.status === 'WAITING_FOR_WHARFAGE_PAYMENT' ||
     f.status === 'WAITING_FOR_PERMIT_PAYMENTS' ||
@@ -574,11 +585,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     toast.success('Delivery order invoice uploaded - Waiting for payment');
     setDeliveryOrderDialogOpen(false);
-    setDeliveryOrderForm({ invoiceFile: null, documentFile: null });
+    setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
     setSelectedFile(null);
   };
 
-  const handleDeliveryOrderSubmit = () => {
+  const handleDeliveryOrderSubmit = async () => {
     if (!selectedFile || !user) return;
 
     if (!deliveryOrderForm.documentFile) {
@@ -586,13 +597,33 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       return;
     }
 
+    const deliveryOrderDocument = await uploadDocument({
+      file: deliveryOrderForm.documentFile,
+      category: 'shipment',
+      subCategory: 'delivery_order',
+      relatedFileId: selectedFile.id,
+      description: `Delivery Order for ${selectedFile.fileNumber}`,
+      visibility: 'public',
+    }, user.id);
+    const dropOffDocument = deliveryOrderForm.dropOffFile
+      ? await uploadDocument({
+          file: deliveryOrderForm.dropOffFile,
+          category: 'shipment',
+          subCategory: 'drop_off',
+          relatedFileId: selectedFile.id,
+          description: `Drop Off document for ${selectedFile.fileNumber}`,
+          visibility: 'public',
+        }, user.id)
+      : undefined;
+
     // Update file status to DELIVERY_ORDER_SUBMITTED
     updateFileStatus(
       selectedFile.id,
       'DELIVERY_ORDER_SUBMITTED',
       user.id,
       {
-        deliveryOrderDocumentUrl: URL.createObjectURL(deliveryOrderForm.documentFile),
+        deliveryOrderDocumentUrl: deliveryOrderDocument.fileUrl,
+        ...(dropOffDocument ? { dropOffDocumentUrl: dropOffDocument.fileUrl } : {}),
         deliveryOrderSubmittedAt: new Date(),
       }
     );
@@ -609,11 +640,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     toast.success('Delivery order submitted successfully');
     setDeliveryOrderDialogOpen(false);
-    setDeliveryOrderForm({ invoiceFile: null, documentFile: null });
+    setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
     setSelectedFile(null);
   };
 
-  const handleUploadVerificationPhotos = () => {
+  const handleUploadVerificationPhotos = async () => {
     if (!selectedFile || !user) return;
 
     if (verificationPhotos.length === 0 || verificationPhotos.length > 7) {
@@ -621,7 +652,16 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       return;
     }
 
-    const photoUrls = verificationPhotos.map(f => URL.createObjectURL(f));
+    const uploadedPhotos = await Promise.all(verificationPhotos.map((photo, index) => uploadDocument({
+      file: photo,
+      category: 'shipment',
+      subCategory: 'verification_photo',
+      relatedFileId: selectedFile.id,
+      description: `Verification photo ${index + 1} for ${selectedFile.fileNumber}`,
+      visibility: 'public',
+      tags: ['verification', 'photo'],
+    }, user.id)));
+    const photoUrls = uploadedPhotos.map((document) => document.fileUrl);
     updateFileStatus(
       selectedFile.id,
       selectedFile.status,
@@ -660,6 +700,17 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       }
     );
 
+    if (selectedFile.transportMode === 'SEA') {
+      mockUsers.filter((candidate) => candidate.role === 'shipping_line_clerk' && candidate.isActive).forEach((candidate) => addNotification({
+        userId: candidate.id,
+        title: 'Delivery Order Required',
+        message: `File ${selectedFile.fileNumber} has a Release Order and is waiting for its Delivery Order.`,
+        type: 'info',
+        fileId: selectedFile.id,
+        link: '/shipping-line',
+      }));
+    }
+
     toast.success(selectedFile.transportMode === 'SEA' ? 'Release order uploaded - waiting for Delivery Order' : 'Release Order uploaded');
     setReleaseOrderDialogOpen(false);
     setReleaseOrderFile(null);
@@ -670,7 +721,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     if (!selectedFile || !user) return;
 
     if (!canUploadPortCharges(selectedFile)) {
-      toast.error('Delivery Order must be uploaded and paid before Port Charges can be requested');
+      toast.error('Both the Release Order and Delivery Order must be uploaded before Port Charges can be requested');
       return;
     }
 
@@ -1417,9 +1468,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                             {user?.role === 'permits_clerk' ? (
                               <Badge variant="secondary" className="text-xs">{hasPendingPermits(file) ? 'PERMITS REQUIRED' : 'PERMIT REVIEW'}</Badge>
                             ) : (
-                              <Badge variant="secondary" className={cn('text-xs', statusColors[getShipmentDisplayStatus(file) === file.status && file.status === 'RELEASE_ORDER_RECEIVED' && file.transportMode === 'SEA' && file.releaseOrderUrl && !file.deliveryOrderDocumentUrl ? 'WAITING_FOR_DELIVERY_ORDER' : getShipmentDisplayStatus(file)])}>
-                                {getShipmentDisplayStatus(file) === file.status && file.status === 'RELEASE_ORDER_RECEIVED' && file.transportMode === 'SEA' && file.releaseOrderUrl && !file.deliveryOrderDocumentUrl ? 'WAITING FOR DELIVERY ORDER' : getShipmentDisplayStatus(file).replace(/_/g, ' ')}
-                              </Badge>
+                              <div className="flex flex-wrap gap-1.5">
+                                {getOperationsFileStatuses(file).map((status) => (
+                                  <Badge key={status} variant="secondary" className={cn('text-xs', statusColors[status])}>
+                                    {status.replace(/_/g, ' ')}
+                                  </Badge>
+                                ))}
+                              </div>
                             )}
                           </td>
                           <td className="py-4 px-4">
@@ -1454,6 +1509,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                 file.status === 'RELEASE_ORDER_RECEIVED' ||
                                 file.status === 'WAITING_FOR_DELIVERY_ORDER' ||
                                 file.status === 'DELIVERY_ORDER_SUBMITTED' ||
+                                file.status === 'DELIVERY_ORDER_PAYMENTS_DONE' ||
                                 file.status === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ||
                                 file.status === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT') && (
                                 <>
@@ -1544,7 +1600,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                         onClick={() => { if (!canUploadPortCharges(file)) return; setSelectedFile(file); setPortChargesAmount(file.portChargesAmount?.toString() || ''); setPortChargesFile(null); setPortChargesDialogOpen(true); }}
                                         disabled={!canUploadPortCharges(file)}
                                         className={hasPortChargesRequestData(file) ? 'bg-green-50 border-green-300' : !canUploadPortCharges(file) ? 'bg-gray-100 text-gray-400 border-gray-200 opacity-60 cursor-not-allowed' : ''}
-                                        title={!hasDeliveryOrder(file) ? 'Waiting for Delivery Order to be uploaded' : !hasDeliveryOrderPayment(file) ? 'Waiting for Delivery Order payment confirmation' : hasPortChargesRequestData(file) ? 'Update Port Charges amount or optional attachment' : 'Enter Port Charges amount'}
+                                        title={!hasReleaseOrder(file) ? 'Waiting for Release Order to be uploaded' : !hasDeliveryOrder(file) ? 'Waiting for Delivery Order to be uploaded' : hasPortChargesRequestData(file) ? 'Update Port Charges amount or optional attachment' : 'Enter Port Charges amount'}
                                       >
                                         <Upload className="w-3 h-3 mr-1" />
                                         {hasPortChargesRequestData(file) ? '✓ Port Charges' : !canUploadPortCharges(file) ? 'Port Charges (waiting)' : 'Port Charges'}
@@ -2505,6 +2561,24 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                     </label>
                   </div>
                 </div>
+
+                <div className="space-y-2">
+                  <Label>Drop Off Document (optional)</Label>
+                  <div className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-blue-400 transition-colors cursor-pointer">
+                    <input
+                      type="file"
+                      onChange={(e) => setDeliveryOrderForm({ ...deliveryOrderForm, dropOffFile: e.target.files?.[0] || null })}
+                      className="hidden"
+                      id="do-drop-off-upload"
+                      accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                    />
+                    <label htmlFor="do-drop-off-upload" className="cursor-pointer">
+                      <Upload className="w-6 h-6 mx-auto mb-2 text-gray-400" />
+                      <p className="text-sm text-gray-500">{deliveryOrderForm.dropOffFile?.name || 'Click to upload Drop Off document'}</p>
+                      <p className="text-xs text-gray-400 mt-1">Optional · PDF, DOC, or image</p>
+                    </label>
+                  </div>
+                </div>
               </>
             )}
           </div>
@@ -2512,7 +2586,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
           <DialogFooter>
             <Button variant="outline" onClick={() => {
               setDeliveryOrderDialogOpen(false);
-              setDeliveryOrderForm({ invoiceFile: null, documentFile: null });
+              setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
             }}>
               Cancel
             </Button>

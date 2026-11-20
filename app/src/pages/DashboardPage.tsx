@@ -887,16 +887,20 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     }
   };
 
-  const recentUploads = files
+  const dashboardFiles = user?.role === 'shipping_line_clerk'
+    ? files.filter((file) => file.transportMode === 'SEA')
+    : files;
+  const dashboardFileIds = new Set(dashboardFiles.map((file) => file.id));
+  const recentUploads = dashboardFiles
     .flatMap((file) => file.documents.map((document) => ({ file, document })))
     .sort((a, b) => new Date(b.document.uploadedAt).getTime() - new Date(a.document.uploadedAt).getTime())
     .slice(0, 8);
-  const recentFiles = [...files]
+  const recentFiles = [...dashboardFiles]
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 5);
   const hiddenForPermitsClerk = (status: string) => user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status);
   const filesByDisplayStatus = new Map<string, ShipmentFile[]>();
-  files.forEach((file) => {
+  dashboardFiles.forEach((file) => {
     let hasPendingPermitWork = false;
     getShipmentDisplayStatuses(file).forEach((status) => {
       if (status === 'WAITING_FOR_PERMITS' || status === 'WAITING_FOR_PERMIT_PAYMENTS') {
@@ -913,6 +917,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
   });
   const statusOverview = [...filesByDisplayStatus.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   const recentMovements = activityLogs
+    .filter((log) => user?.role !== 'shipping_line_clerk' || (log.fileId && dashboardFileIds.has(log.fileId)))
     .filter((log) => log.action !== 'COMMENT_ADDED' && !(hiddenForPermitsClerk(log.description) || hiddenForPermitsClerk(log.newStatus || '')))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
     .slice(0, 10);
@@ -1026,6 +1031,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       { label: 'Wharfage', flowKey: 'wharfagePaymentFlow' as const },
     ];
     files.forEach((file) => {
+      if (user.role === 'shipping_line_clerk' && file.transportMode !== 'SEA') return;
       if (user.role === 'finance_manager' || user.role === 'cashier') {
         (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
           const status = permit.paymentFlow?.status || 'OFFICE_PENDING_FINANCE';
@@ -1104,7 +1110,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       const chargeStages = [
         { label: 'Port charges', flow: file.portChargesPayment, available: hasPortChargesRequest(file) },
         { label: 'Swissport charges', flow: file.swissportChargesPayment, available: hasSwissportChargesRequest(file) },
-        { label: 'Delivery Order charges', flow: file.deliveryOrderChargesPayment, available: !!file.doChargesInvoiceUrl },
         { label: 'Delivery Order payment', flow: file.deliveryOrderApplicationPayment, available: !!file.doPaymentRequestInvoiceUrl },
       ];
       chargeStages.forEach(({ label, flow, available }) => {
@@ -1134,6 +1139,19 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           createdAt: file.updatedAt,
         });
       });
+
+      if (user.role === 'shipping_line_clerk' && file.transportMode === 'SEA' && !file.deliveryOrderDocumentUrl) {
+        tasks.push({
+          id: `delivery-order-${file.id}`,
+          title: `Delivery Order required · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: file.releaseOrderUrl ? 'Release Order is uploaded; submit the Delivery Order.' : 'SEA shipment requires a Delivery Order.',
+          status: file.releaseOrderUrl ? 'WAITING FOR DELIVERY ORDER' : 'DELIVERY ORDER REQUIRED',
+          route: 'shipping-line',
+          createdAt: file.updatedAt,
+        });
+      }
     });
 
     return tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());

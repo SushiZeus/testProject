@@ -377,6 +377,7 @@ export interface ShipmentFile {
   deliveryOrderApplicationAt?: Date;
   deliveryOrderInvoiceUrl?: string;
   deliveryOrderDocumentUrl?: string;
+  dropOffDocumentUrl?: string;
   deliveryOrderPaymentsDoneAt?: Date;
   deliveryOrderSubmittedAt?: Date; // When shipping line clerk submits DO
   deliveryOrderPaidAt?: Date; // When finance confirms DO payment

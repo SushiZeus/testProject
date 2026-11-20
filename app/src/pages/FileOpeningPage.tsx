@@ -563,6 +563,19 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
         cargoDescription,
       });
 
+      if (transportMode === 'SEA') {
+        mockUsers.filter((candidate) => candidate.isActive && candidate.role === 'shipping_line_clerk').forEach((candidate) => {
+          addNotification({
+            userId: candidate.id,
+            title: 'Delivery Order Required',
+            message: `New SEA shipment ${file.fileNumber} requires a Delivery Order.`,
+            type: 'info',
+            fileId: file.id,
+            link: '/shipping-line',
+          });
+        });
+      }
+
       // Upload documents to document store if using upload mode
       const documentTypesToUpload = selectedDocuments.filter(docType => getDocumentSelectionMode(docType) === 'upload');
       if (documentTypesToUpload.length > 0) {
