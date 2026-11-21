@@ -43,6 +43,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
   const canCoo = user?.role === 'coo';
   const canFinance = user?.role === 'finance_manager';
   const canCashier = user?.role === 'cashier';
+  const canReflectClientPayment = user?.role === 'operation_clerk' || user?.role === 'operations_manager';
   const label = flow.status === 'PAID' || file[config.paidKey]
     ? 'PAID'
     : flow.status === 'PENDING_CONTACT_PERSON'
@@ -59,6 +60,8 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
               ? 'PENDING · CASHIER'
               : flow.status === 'CLIENT_PAYMENT_PENDING'
                 ? 'PENDING · CLIENT PAYMENT'
+        : flow.status === 'CLIENT_PROOF_SUBMITTED'
+          ? 'PENDING · PAYMENTS REFLECTED'
                 : flow.status === 'REJECTED'
                   ? 'REQUEST REJECTED'
                   : 'PAYER NOT SELECTED';
@@ -75,7 +78,9 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
           : flow.status === 'OFFICE_READY_FOR_CASHIER'
             ? 'Next approver: Cashier'
             : flow.status === 'CLIENT_PAYMENT_PENDING'
-              ? 'Next action: Contact Person confirms payment and shares proof'
+              ? 'Next action: Contact Person reports payment received; proof is optional'
+              : flow.status === 'CLIENT_PROOF_SUBMITTED'
+                ? 'Next action: Operations confirms receipt with Payments Reflected'
               : !flow.payer
                 ? 'Next action: File Contact Person selects who will pay'
                 : '';
@@ -97,6 +102,12 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
     mockUsers.filter((candidate) => candidate.role === role && candidate.isActive).forEach((recipient) => addNotification({
       userId: recipient.id, title, message, type: 'info', fileId: file.id, link: `/files/${file.id}`,
     }));
+  };
+
+  const notifyOperationsClerks = (title: string, message: string) => {
+    const recipients = new Set(mockUsers.filter((candidate) => candidate.role === 'operation_clerk' && candidate.isActive).map((candidate) => candidate.id));
+    if (file.assignedOperationClerkId) recipients.add(file.assignedOperationClerkId);
+    recipients.forEach((userId) => addNotification({ userId, title, message, type: 'warning', fileId: file.id, link: `/files/${file.id}` }));
   };
 
   const uploadPaymentProof = async (proof: File) => uploadDocument({
@@ -123,13 +134,22 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
         }, user.id);
         proofUrl = doc.fileUrl;
       }
-      const nextFlow = { ...flow, payer: 'CLIENT' as const, status: 'PAID' as const, clientPaymentProofUrl: proofUrl, clientPaidAt: new Date() };
-      save(nextFlow, true);
+      const nextFlow = { ...flow, payer: 'CLIENT' as const, status: 'CLIENT_PROOF_SUBMITTED' as const, clientPaymentProofUrl: proofUrl, clientPaidAt: new Date() };
+      save(nextFlow);
+      notifyOperationsClerks(`${config.title} Payment Reported`, `The contact person reported payment received for ${file.fileNumber}. Confirm the funds by selecting Payments Reflected.`);
       setProofFile(null);
-      toast.success(`${config.title} marked as paid by client`);
+      toast.success(`${config.title} payment reported; Operations must confirm it is reflected`);
     } catch {
       toast.error('Could not save the payment attachment. Try a smaller file.');
     }
+  };
+
+  const markClientPaymentReflected = () => {
+    if (!user || !canReflectClientPayment || flow.status !== 'CLIENT_PROOF_SUBMITTED') return;
+    const now = new Date();
+    save({ ...flow, status: 'PAID', paymentsReflectedAt: now, paymentsReflectedBy: user.id }, true);
+    if (file.contactPersonId) addNotification({ userId: file.contactPersonId, title: `${config.title} Payment Reflected`, message: `Operations confirmed the client payment for file ${file.fileNumber}.`, type: 'success', fileId: file.id, link: `/files/${file.id}` });
+    toast.success(`${config.title} payment reflected and confirmed`);
   };
 
   const managerDecision = (approve: boolean, stage: 'operations' | 'coo') => {
@@ -261,7 +281,15 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
         <div className="space-y-2">
           <Label>Optional payment proof</Label>
           <input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} />
-          <Button size="sm" onClick={confirmClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{chargeType === 'PORT' ? 'PORT CHARGES PAID' : chargeType === 'SWISSPORT' ? 'SWISSPORT PAID' : 'DELIVERY ORDER PAID'}</Button>
+          <Button size="sm" disabled={flow.status === 'CLIENT_PROOF_SUBMITTED'} onClick={confirmClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Payment Reported' : 'Confirm Payment Received'}</Button>
+        </div>
+      )}
+      {flow.status === 'CLIENT_PROOF_SUBMITTED' && canReflectClientPayment && (
+        <div className="space-y-2 rounded-md border border-amber-200 bg-amber-50 p-3">
+          <p className="text-amber-900">The contact person reported this client payment. Confirm it has reached the account.</p>
+          <Button size="sm" className="bg-green-600 text-white hover:bg-green-700" onClick={markClientPaymentReflected}>
+            <CheckCircle className="mr-2 h-4 w-4" />Payments Reflected
+          </Button>
         </div>
       )}
 
@@ -278,7 +306,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl, amoun
       {flow.payer === 'OFFICE' && flow.status === 'OFFICE_READY_FOR_CASHIER' && canCashier && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={cashierPays}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment done</Button></div>}
       {flow.status === 'PAID' && ((canFinance && !flow.financePaymentProofUrl) || (canCashier && !flow.cashierPaymentProofUrl)) && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" variant="outline" disabled={!proofFile} onClick={attachPaymentProof}>Attach proof of payment</Button></div>}
       {flow.status === 'REJECTED' && <p className="text-red-700">Rejected{flow.operationsComment ? ` by Operations Manager: ${flow.operationsComment}` : flow.cooComment ? ` by COO: ${flow.cooComment}` : ''}</p>}
-      {flow.status === 'PAID' && <p className="text-green-700">Payment confirmed{flow.clientPaidAt ? ' by client contact' : flow.financePaidAt ? ' by Finance' : ''}.</p>}
+      {flow.status === 'PAID' && <p className="text-green-700">Payment confirmed{flow.paymentsReflectedBy ? ' by Operations (Payments Reflected)' : flow.financePaidAt ? ' by Finance' : flow.clientPaidAt ? ' by client contact' : ''}.</p>}
       {flow.status === 'OFFICE_PENDING_OPERATIONS' && !canOperations && <p className="text-slate-600">Waiting for Operations Manager review.</p>}
       {flow.status === 'OFFICE_PENDING_COO' && !canCoo && <p className="text-slate-600">Waiting for COO review.</p>}
       {flow.status === 'OFFICE_PENDING_FINANCE' && !canFinance && <p className="text-slate-600">Waiting for Finance Manager to prioritize payment.</p>}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { FileText, Plus, Save, Wallet, X } from 'lucide-react';
+import { ArrowUpRight, FileText, Plus, Receipt, Save, Wallet, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -217,26 +217,48 @@ export function AccountsPage({ navigate }: Props) {
     ...chargeRows.filter((charge) => charge.status === 'PAID' && charge.isOfficeCost).map((charge) => ({ label: charge.title, amount: charge.amount, currency: charge.currency, date: charge.paidAt, by: charge.paidBy ? getUserById(charge.paidBy)?.name : 'Finance' })),
     ...paidPermits.filter((permit) => ['cashier', 'finance_manager'].includes(getUserById(permit.paidBy || '')?.role || '')).map((permit) => ({ label: `${permit.name} Permit`, amount: 0, currency: 'TZS', date: permit.paidAt, by: permit.paidBy ? getUserById(permit.paidBy)?.name : 'Finance' })),
   ];
+  const expenseLedger = [
+    ...(file?.fileCostEntries || []).map((entry) => ({ label: entry.description, amount: entry.amount, currency: entry.currency, date: entry.enteredAt, source: 'Manual expense' })),
+    ...filePettyCashPaid.map((request) => ({ label: request.description, amount: request.amount, currency: request.currency, date: request.paidAt, source: `Petty cash ${request.requestNumber}` })),
+    ...chargeRows.filter((charge) => charge.isOfficeCost).map((charge) => ({ label: charge.title, amount: charge.amount, currency: charge.currency, date: charge.paidAt, source: 'Company payment' })),
+  ];
+  const accountOverview = {
+    trackedFiles: visibleFiles.length,
+    invoicedFiles: visibleFiles.filter((shipment) => shipment.clientInvoiceAmount != null).length,
+    outstandingCharges: visibleFiles.reduce((count, shipment) => count + [shipment.portChargesPayment, shipment.swissportChargesPayment, shipment.deliveryOrderChargesPayment, shipment.deliveryOrderApplicationPayment].filter((flow) => !!flow?.status && flow.status !== 'PAID').length, 0),
+    totalInvoices: visibleFiles.reduce((sum, shipment) => sum + (shipment.clientInvoiceAmount || 0), 0),
+  };
 
   return (
     <div className="space-y-6">
-      <div><h1 className="text-3xl font-bold text-gray-900">Accounts &amp; Invoicing</h1><p className="mt-1 text-gray-500">Review file approvals and payments, manage PFIs and client invoices, and close the daily cash balance.</p></div>
+      <div className="overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-slate-800 to-orange-600 p-6 text-white shadow-md sm:p-8">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div><p className="text-sm font-semibold uppercase tracking-[0.18em] text-orange-200">Finance workspace</p><h1 className="mt-2 text-3xl font-bold">Accounts &amp; Invoicing</h1><p className="mt-2 max-w-2xl text-sm text-slate-100">Manage each shipment file as its own account, with itemized expenses, payment progress, proforma values, and client invoices.</p></div>
+          <div className="rounded-xl bg-white/15 p-3"><Receipt className="h-7 w-7" /></div>
+        </div>
+      </div>
+      {canViewAccountsTab && <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Files tracked</p><p className="mt-1 text-2xl font-bold">{accountOverview.trackedFiles}</p></div><div className="rounded-xl bg-blue-50 p-3 text-blue-700"><FileText className="h-5 w-5" /></div></CardContent></Card>
+        <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Client invoices</p><p className="mt-1 text-2xl font-bold">{accountOverview.invoicedFiles}</p></div><div className="rounded-xl bg-emerald-50 p-3 text-emerald-700"><Receipt className="h-5 w-5" /></div></CardContent></Card>
+        <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Invoice total (TZS)</p><p className="mt-1 text-xl font-bold">{accountOverview.totalInvoices.toLocaleString()}</p></div><div className="rounded-xl bg-orange-50 p-3 text-orange-700"><ArrowUpRight className="h-5 w-5" /></div></CardContent></Card>
+        <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Charges in progress</p><p className="mt-1 text-2xl font-bold">{accountOverview.outstandingCharges}</p></div><div className="rounded-xl bg-amber-50 p-3 text-amber-700"><Wallet className="h-5 w-5" /></div></CardContent></Card>
+      </div>}
       {isCashier && <Card><CardHeader><CardTitle>File Payments Ready</CardTitle><CardDescription>Finance Manager prioritized these office payments. Confirm each only after payment is made.</CardDescription></CardHeader><CardContent className="space-y-2">{cashierChargeRequests.length ? cashierChargeRequests.map(({ shipment, title, flowKey, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.payer} payment · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Prioritized'}</p></div><Button onClick={() => confirmChargePayment(shipment, title, flowKey, flow!)}>Mark Paid</Button></div>) : <p className="text-sm text-slate-500">No file payments are prioritized for the Cashier.</p>}</CardContent></Card>}
       {user && ['coo', 'managing_director', 'commercial_manager'].includes(user.role) && <Card><CardHeader><CardTitle>Office Payment Queue</CardTitle><CardDescription>Requests held in queue by the Finance Manager.</CardDescription></CardHeader><CardContent className="space-y-2">{queuedChargeRequests.length ? queuedChargeRequests.map(({ shipment, title, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.status?.replaceAll('_', ' ')} · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Queued'}</p></div><Button variant="outline" size="sm" onClick={() => navigate('files/:id', { id: shipment.id })}>View file</Button></div>) : <p className="text-sm text-slate-500">No office charge requests are on queue.</p>}</CardContent></Card>}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>{availableTabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value}>{tab.label}</TabsTrigger>)}</TabsList>
         {canViewAccountsTab && <TabsContent value="accounts" className="space-y-5">
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            <Card className="xl:col-span-1"><CardHeader><CardTitle>Shipment files</CardTitle><CardDescription>{visibleFiles.length} clearance files</CardDescription></CardHeader><CardContent className="max-h-[70vh] overflow-y-auto space-y-2">
-              {visibleFiles.map((shipment) => <div key={shipment.id} className={`w-full rounded-md border p-3 ${shipment.id === selectedFileId ? 'border-blue-500 bg-blue-50' : 'hover:bg-slate-50'}`}><div className="flex flex-wrap items-center justify-between gap-2"><ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} className="font-mono font-semibold" /><Button type="button" size="sm" variant="outline" onClick={() => setSelectedFileId(shipment.id)}>Select for accounts</Button></div><span className="mt-1 block text-xs text-slate-500">{shipment.client?.name || shipment.clientId} · {shipment.transportMode}</span><span className="mt-2 flex flex-wrap gap-2 text-xs"><Badge variant="secondary">{shipment.status.replaceAll('_', ' ')}</Badge>{shipment.clientInvoiceAmount != null && <Badge variant="secondary">Invoiced</Badge>}</span></div>)}
+            <Card className="overflow-hidden border-slate-200 shadow-sm xl:col-span-1"><CardHeader className="bg-slate-50"><CardTitle>Shipment files</CardTitle><CardDescription>{visibleFiles.length} file accounts · select a file to view its ledger</CardDescription></CardHeader><CardContent className="max-h-[70vh] space-y-2 overflow-y-auto p-4">
+              {visibleFiles.map((shipment) => <div key={shipment.id} className={`w-full rounded-xl border p-3 transition-colors ${shipment.id === selectedFileId ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'}`}><div className="flex flex-wrap items-center justify-between gap-2"><ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} className="font-mono font-semibold" /><Button type="button" size="sm" variant="outline" onClick={() => setSelectedFileId(shipment.id)}>Open ledger</Button></div><span className="mt-1 block text-xs text-slate-500">{shipment.client?.name || shipment.clientId} · {shipment.transportMode}</span><span className="mt-2 flex flex-wrap gap-2 text-xs"><Badge variant="secondary">{shipment.status.replaceAll('_', ' ')}</Badge>{shipment.clientInvoiceAmount != null && <Badge className="bg-emerald-100 text-emerald-800">Invoiced</Badge>}</span></div>)}
             </CardContent></Card>
 
             <div className="xl:col-span-2 space-y-4">
               {file ? <>
-                <Card><CardHeader><CardTitle>File {file.fileNumber}</CardTitle><CardDescription>Requests, approved charges, and payments recorded for this file.</CardDescription></CardHeader><CardContent className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-                  <div><p className="text-slate-500">PFI value</p><p className="text-xl font-semibold">TZS {(file.proformaInvoiceValue || 0).toLocaleString()}</p></div>
-                  <div><p className="text-slate-500">Costs recorded</p><p className="text-xl font-semibold">TZS {totalCosts.toLocaleString()}</p></div>
-                  <div><p className="text-slate-500">Client invoice value</p><p className="text-xl font-semibold">{file.clientInvoiceAmount != null ? `TZS ${file.clientInvoiceAmount.toLocaleString()}` : 'Not invoiced'}</p></div>
+                <Card className="overflow-hidden border-slate-200 shadow-sm"><CardHeader className="bg-slate-50"><CardTitle>File {file.fileNumber}</CardTitle><CardDescription>{file.client?.name || file.clientId} · {file.shipmentType} {file.transportMode} · per-file account summary</CardDescription></CardHeader><CardContent className="grid grid-cols-1 gap-4 p-5 text-sm md:grid-cols-3">
+                  <div className="rounded-xl bg-blue-50 p-4"><p className="text-slate-500">PFI value</p><p className="mt-1 text-xl font-semibold text-slate-900">TZS {(file.proformaInvoiceValue || 0).toLocaleString()}</p></div>
+                  <div className="rounded-xl bg-amber-50 p-4"><p className="text-slate-500">Recorded expenses</p><p className="mt-1 text-xl font-semibold text-slate-900">TZS {totalCosts.toLocaleString()}</p><p className="mt-1 text-xs text-slate-500">{expenseLedger.length} itemized entries</p></div>
+                  <div className="rounded-xl bg-emerald-50 p-4"><p className="text-slate-500">Client invoice</p><p className="mt-1 text-xl font-semibold text-slate-900">{file.clientInvoiceAmount != null ? `TZS ${file.clientInvoiceAmount.toLocaleString()}` : 'Not invoiced'}</p></div>
                 </CardContent></Card>
 
                 {canEditAccounts && <Card><CardHeader><CardTitle>PFI and costs</CardTitle><CardDescription>Upload the Proforma Invoice, enter its value, and record file costs in TZS.</CardDescription></CardHeader><CardContent className="space-y-5">
@@ -256,6 +278,11 @@ export function AccountsPage({ navigate }: Props) {
                 <Card><CardHeader><CardTitle>Payments completed</CardTitle><CardDescription>Cashier or Finance payments recorded against this file.</CardDescription></CardHeader><CardContent className="space-y-2">
                   {paidForSelectedFile.map((payment, index) => <div key={`${payment.label}-${index}`} className="flex flex-wrap items-center justify-between gap-2 rounded border p-3 text-sm"><span>{payment.label}<small className="ml-2 text-slate-500">{payment.date ? new Date(payment.date).toLocaleDateString() : ''} · {payment.by}</small></span><b>{payment.currency} {payment.amount.toLocaleString()}</b></div>)}
                   {!paidForSelectedFile.length && <p className="py-4 text-center text-sm text-slate-500">No payments recorded for this file.</p>}
+                </CardContent></Card>
+
+                <Card className="border-slate-200 shadow-sm"><CardHeader className="bg-slate-50"><CardTitle>Expense ledger · {file.fileNumber}</CardTitle><CardDescription>Every recorded company expense is listed separately against this shipment.</CardDescription></CardHeader><CardContent className="space-y-2 p-4">
+                  {expenseLedger.map((entry, index) => <div key={`${entry.source}-${entry.label}-${index}`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3"><div><p className="font-medium text-slate-900">{entry.label}</p><p className="text-xs text-slate-500">{entry.source}{entry.date ? ` · ${new Date(entry.date).toLocaleDateString()}` : ''}</p></div><b className="text-slate-900">{entry.currency} {entry.amount.toLocaleString()}</b></div>)}
+                  {!expenseLedger.length && <p className="py-5 text-center text-sm text-slate-500">No expense entries have been recorded for this file.</p>}
                 </CardContent></Card>
 
                 {canEditAccounts && <Card><CardHeader><CardTitle>Client invoice</CardTitle><CardDescription>Enter the invoice amount and attach the client invoice file.</CardDescription></CardHeader><CardContent className="space-y-4">

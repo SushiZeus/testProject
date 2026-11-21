@@ -192,7 +192,7 @@ const navItems: NavItem[] = [
     label: 'Driver Management',
     icon: Truck,
     href: 'drivers-management',
-    roles: ['hr_manager', 'administrator']
+    roles: ['hr_manager', 'transport_manager', 'administrator']
   },
 ];
 

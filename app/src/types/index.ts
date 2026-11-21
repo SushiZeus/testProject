@@ -27,6 +27,7 @@ export type ShipmentChargePayer = 'CLIENT' | 'OFFICE';
 export type ShipmentChargePaymentStatus =
   | 'PENDING_CONTACT_PERSON'
   | 'CLIENT_PAYMENT_PENDING'
+  | 'CLIENT_PROOF_SUBMITTED'
   | 'OFFICE_PENDING_OPERATIONS'
   | 'OFFICE_PENDING_COO'
   | 'OFFICE_PENDING_FINANCE'
@@ -42,6 +43,8 @@ export interface ShipmentChargePaymentFlow {
   status?: ShipmentChargePaymentStatus;
   clientPaymentProofUrl?: string;
   clientPaidAt?: Date;
+  paymentsReflectedAt?: Date;
+  paymentsReflectedBy?: string;
   operationsComment?: string;
   operationsReviewedBy?: string;
   operationsReviewedAt?: Date;
@@ -237,6 +240,10 @@ export interface User {
   role: UserRole;
   department?: string;
   phone?: string;
+  truckSize?: TruckSize;
+  truckRegistration?: string;
+  truckMakeModel?: string;
+  truckCapacity?: string;
   avatar?: string;
   isActive: boolean;
   createdAt: Date;
@@ -267,7 +274,7 @@ export interface ShippingDocument {
 }
 
 // Shipment File Interface
-export type ShipmentPermitKind = 'GLCA' | 'TMDA' | 'COC' | 'OTHER';
+export type ShipmentPermitKind = 'GLCA' | 'TMDA' | 'COC' | 'TBS' | 'OTHER';
 
 export interface ShipmentPermitRequirement {
   id: string;
@@ -458,6 +465,11 @@ export interface ShipmentFile {
 
   // Delivery fields
   assignedDeliveryClerkId?: string;
+  deliveryDestination?: string;
+  deliveryInstructions?: string;
+  deliveryScheduledAt?: Date;
+  deliveryDetailsUpdatedAt?: Date;
+  deliveryDetailsUpdatedBy?: string;
   requestedTruckSize?: TruckSize; // SMALL or BIG truck size requested by delivery clerk
   requestedTruckSizeAt?: Date;
   requestedTruckSizeBy?: string;
@@ -723,7 +735,7 @@ export const PERMISSIONS: Permission[] = [
   { action: 'approve_petty_cash_manager', roles: ['operations_manager', 'administrator'] },
   { action: 'approve_petty_cash_coo', roles: ['coo', 'administrator'] },
   { action: 'process_finance', roles: ['finance_manager', 'cashier', 'administrator'] },
-  { action: 'assign_driver', roles: ['hr_manager', 'administrator'] },
+  { action: 'assign_driver', roles: ['hr_manager', 'transport_manager', 'administrator'] },
   { action: 'view_all_files', roles: ['administrator', 'coo'] },
   { action: 'view_department_files', roles: ['declaration_manager', 'operations_manager', 'finance_manager', 'hr_manager'] },
 ];

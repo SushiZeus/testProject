@@ -10,6 +10,8 @@ import {
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -30,6 +32,7 @@ import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
 import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { mockUsers } from '@/data/mockData';
 
 interface DeliveryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -44,10 +47,15 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFile, setSelectedFile] = useState<ShipmentFile | null>(null);
   const [truckSizeDialogOpen, setTruckSizeDialogOpen] = useState(false);
+  const [deliveryDetailsDialogOpen, setDeliveryDetailsDialogOpen] = useState(false);
+  const [deliveryDestination, setDeliveryDestination] = useState('');
+  const [deliveryInstructions, setDeliveryInstructions] = useState('');
+  const [deliveryScheduledAt, setDeliveryScheduledAt] = useState('');
 
   // Delivery files - those with DRIVER_REQUESTED status that need assignment
   const deliveryFiles = files.filter((f: ShipmentFile) =>
     f.status === 'OPERATIONS_DONE' ||
+    f.status === 'MOVED_TO_DELIVERY' ||
     f.status === 'DRIVER_REQUESTED' ||
     f.status === 'DRIVER_ASSIGNED' ||
     f.status === 'DRIVER_COLLECTING_CARGO' ||
@@ -62,7 +70,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
       file.client?.name.toLowerCase().includes(searchQuery.toLowerCase());
 
     if (activeTab === 'all') return matchesSearch;
-    if (activeTab === 'pending') return matchesSearch && (file.status === 'OPERATIONS_DONE' || file.status === 'DRIVER_REQUESTED');
+    if (activeTab === 'pending') return matchesSearch && (file.status === 'OPERATIONS_DONE' || file.status === 'MOVED_TO_DELIVERY' || file.status === 'DRIVER_REQUESTED');
     if (activeTab === 'assigned') return matchesSearch && (
       file.status === 'DRIVER_ASSIGNED' ||
       file.status === 'DRIVER_COLLECTING_CARGO' ||
@@ -78,15 +86,47 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
     setTruckSizeDialogOpen(true);
   };
 
+  const openDeliveryDetails = (file: ShipmentFile) => {
+    setSelectedFile(file);
+    setDeliveryDestination(file.deliveryDestination || '');
+    setDeliveryInstructions(file.deliveryInstructions || '');
+    setDeliveryScheduledAt(file.deliveryScheduledAt ? new Date(file.deliveryScheduledAt).toISOString().slice(0, 16) : '');
+    setDeliveryDetailsDialogOpen(true);
+  };
+
+  const saveDeliveryDetails = () => {
+    if (!selectedFile || !user || !deliveryDestination.trim()) {
+      toast.error('Enter the cargo delivery destination');
+      return;
+    }
+    updateFileStatus(selectedFile.id, selectedFile.status, user.id, {
+      deliveryDestination: deliveryDestination.trim(),
+      deliveryInstructions: deliveryInstructions.trim() || undefined,
+      deliveryScheduledAt: deliveryScheduledAt ? new Date(deliveryScheduledAt) : undefined,
+      deliveryDetailsUpdatedAt: new Date(),
+      deliveryDetailsUpdatedBy: user.id,
+    });
+    toast.success('Delivery details saved to the shipment file');
+    setDeliveryDetailsDialogOpen(false);
+    setSelectedFile(null);
+  };
+
   const handleTruckSizeSelect = (size: TruckSize) => {
     if (!selectedFile || !user) return;
+    if (!selectedFile.deliveryDestination?.trim()) {
+      const file = selectedFile;
+      setTruckSizeDialogOpen(false);
+      toast.error('Record the cargo delivery destination before requesting a truck');
+      openDeliveryDetails(file);
+      return;
+    }
 
     setTruckSizeDialogOpen(false);
 
-    // Determine who receives the request based on truck size
-    const hrManagerId = '9'; // HR Manager for small trucks
-    const recipientId = hrManagerId;
-    const recipientRole = 'HR Manager';
+    // Small company trucks are managed by HR; large trucks by Transport.
+    const recipientRole = size === 'SMALL' ? 'hr_manager' : 'transport_manager';
+    const recipientLabel = size === 'SMALL' ? 'HR' : 'Transport Manager';
+    const recipients = mockUsers.filter((candidate) => candidate.role === recipientRole && candidate.isActive);
 
     // Store the driver request with truck size info on the file
     updateFileStatus(
@@ -102,22 +142,22 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
     );
 
     // Send notification to appropriate manager
-    addNotification({
-      userId: recipientId,
+    recipients.forEach((recipient) => addNotification({
+      userId: recipient.id,
       title: `Driver Request - ${size} Truck`,
       message: `File ${selectedFile.fileNumber} requires a ${size.toLowerCase()} truck. Please assign a driver.`,
       type: 'info',
       fileId: selectedFile.id,
-      link: '/drivers',
-    });
+      link: '/drivers-management',
+    }));
 
-    toast.success(`Driver request sent to ${recipientRole} for ${size.toLowerCase()} truck assignment`);
+    toast.success(`Driver request sent to ${recipientLabel} for ${size.toLowerCase()} truck assignment`);
     setTruckSizeDialogOpen(false);
     setSelectedFile(null);
   };
 
   const stats = {
-    pending: deliveryFiles.filter((f: ShipmentFile) => f.status === 'OPERATIONS_DONE' || f.status === 'DRIVER_REQUESTED').length,
+    pending: deliveryFiles.filter((f: ShipmentFile) => f.status === 'OPERATIONS_DONE' || f.status === 'MOVED_TO_DELIVERY' || f.status === 'DRIVER_REQUESTED').length,
     assigned: deliveryFiles.filter((f: ShipmentFile) =>
       f.status === 'DRIVER_ASSIGNED' ||
       f.status === 'DRIVER_COLLECTING_CARGO' ||
@@ -243,6 +283,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                           </td>
                           <td className="py-4 px-4">
                             <p className="font-medium">{file.client?.name}</p>
+                            {file.deliveryDestination && <p className="mt-1 max-w-xs text-xs text-slate-500">Deliver to: {file.deliveryDestination}</p>}
                           </td>
                           <td className="py-4 px-4">
                             <Badge variant="secondary" className={cn('text-xs', statusColors[getShipmentDisplayStatus(file)])}>
@@ -258,6 +299,11 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                           </td>
                           <td className="py-4 px-4">
                             <div className="flex items-center gap-2 flex-wrap">
+                              {user?.role === 'delivery_clerk' && (
+                                <Button size="sm" variant="outline" onClick={() => openDeliveryDetails(file)}>
+                                  {file.deliveryDestination ? 'Edit Delivery Details' : 'Record Delivery Details'}
+                                </Button>
+                              )}
                               <Button variant="ghost" size="sm" onClick={() => navigate('files/:id', { id: file.id })}>
                                 View
                               </Button>
@@ -359,6 +405,33 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
             >
               Cancel
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deliveryDetailsDialogOpen} onOpenChange={setDeliveryDetailsDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delivery Arrangement Details</DialogTitle>
+            <DialogDescription>{selectedFile && `Record destination and arrangements for ${selectedFile.fileNumber}.`}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="delivery-destination">Cargo destination *</Label>
+              <Input id="delivery-destination" value={deliveryDestination} onChange={(event) => setDeliveryDestination(event.target.value)} placeholder="Enter delivery address or destination" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="delivery-schedule">Scheduled delivery (optional)</Label>
+              <Input id="delivery-schedule" type="datetime-local" value={deliveryScheduledAt} onChange={(event) => setDeliveryScheduledAt(event.target.value)} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="delivery-instructions">Cargo and delivery instructions</Label>
+              <Textarea id="delivery-instructions" value={deliveryInstructions} onChange={(event) => setDeliveryInstructions(event.target.value)} placeholder="Special handling, delivery contact, access instructions, or cargo requirements" rows={4} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeliveryDetailsDialogOpen(false)}>Cancel</Button>
+            <Button onClick={saveDeliveryDetails}>Save Delivery Details</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

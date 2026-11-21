@@ -1422,7 +1422,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-4">
-            {(['GLCA', 'TMDA', 'COC', 'OTHER'] as ShipmentPermitKind[]).map((kind) => (
+            {(['GLCA', 'TMDA', 'COC', 'TBS', 'OTHER'] as ShipmentPermitKind[]).map((kind) => (
               <label key={kind} className="flex items-center gap-3 rounded-md border p-3">
                 <input
                   type="checkbox"

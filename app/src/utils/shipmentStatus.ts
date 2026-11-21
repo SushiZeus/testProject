@@ -123,6 +123,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     const stages: Record<string, string> = {
       PENDING_CONTACT_PERSON: 'PENDING CONTACT PERSON',
       CLIENT_PAYMENT_PENDING: 'WAITING FOR CLIENT PAYMENT',
+      CLIENT_PROOF_SUBMITTED: 'PENDING · PAYMENTS REFLECTED',
       OFFICE_PENDING_OPERATIONS: 'PENDING OPERATIONS MANAGER',
       OFFICE_PENDING_COO: 'PENDING COO',
       OFFICE_PENDING_FINANCE: 'PENDING FINANCE MANAGER',
@@ -192,6 +193,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
   const chargeAction = (title: string, status?: string) => {
     const next = status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
       : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person payment confirmation (proof optional)'
+        : status === 'CLIENT_PROOF_SUBMITTED' ? 'Operations payment reflection confirmation'
       : status === 'REJECTED' ? 'Contact Person request resubmission after rejection'
       : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
         : status === 'OFFICE_PENDING_COO' ? 'COO approval'

@@ -22,8 +22,35 @@ const getUsersByRole = (role: string) => {
   return mockUsers.filter(u => u.role === role && u.isActive);
 };
 
+let notificationAudioContext: AudioContext | null = null;
+const playNotificationSound = () => {
+  if (typeof window === 'undefined') return;
+  try {
+    const AudioContextConstructor = window.AudioContext;
+    if (!AudioContextConstructor) return;
+    notificationAudioContext ||= new AudioContextConstructor();
+    const context = notificationAudioContext;
+    if (context.state === 'suspended') void context.resume().catch(() => undefined);
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = 'sine';
+    oscillator.frequency.setValueAtTime(880, context.currentTime);
+    oscillator.frequency.exponentialRampToValueAtTime(660, context.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.0001, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.12, context.currentTime + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, context.currentTime + 0.18);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(context.currentTime);
+    oscillator.stop(context.currentTime + 0.19);
+  } catch {
+    // Browsers may block sound until the user interacts with the page.
+  }
+};
+
 // Helper to show toast notification
 const showToastNotification = (notification: Omit<Notification, 'id' | 'createdAt' | 'isRead'>) => {
+  playNotificationSound();
   const toastOptions = {
     duration: 5000,
     action: notification.link ? {
@@ -168,7 +195,9 @@ export const useNotificationStore = (): NotificationState => {
     const listener = () => setTick(t => t + 1);
     const handleStorage = (event: StorageEvent) => {
       if (event.key !== 'notificationStore') return;
+      const existingIds = new Set(state.notifications.map((notification) => notification.id));
       state = loadState();
+      if (state.notifications.some((notification) => !existingIds.has(notification.id))) playNotificationSound();
       listeners.forEach((notifyListener) => notifyListener());
     };
     listeners.add(listener);
@@ -770,6 +799,7 @@ export const useNotificationStore = (): NotificationState => {
         ...state,
         notifications: [...notifications, ...state.notifications],
       };
+      if (notifications.length) playNotificationSound();
       notify();
     },
   };

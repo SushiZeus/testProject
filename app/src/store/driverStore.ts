@@ -9,6 +9,8 @@ interface DriverState {
     driverId: string;
     requestedBy: string;
     assignedBy: string;
+    truckSize?: DriverAssignment['truckSize'];
+    approvedBy?: string;
   }) => DriverAssignment;
   updateAssignmentStatus: (
     assignmentId: string,
@@ -38,14 +40,34 @@ interface DriverState {
   };
 }
 
-let state: {
-  assignments: DriverAssignment[];
-} = {
-  assignments: mockDriverAssignments,
+const loadAssignments = (): DriverAssignment[] => {
+  if (typeof window === 'undefined') return mockDriverAssignments;
+  try {
+    const saved = localStorage.getItem('driverStore');
+    if (!saved) return mockDriverAssignments;
+    const parsed = JSON.parse(saved) as { assignments?: Array<Record<string, unknown>> };
+    return (parsed.assignments || mockDriverAssignments).map((assignment) => ({
+      ...assignment,
+      createdAt: new Date(String(assignment.createdAt)),
+      updatedAt: new Date(String(assignment.updatedAt)),
+      acceptedAt: assignment.acceptedAt ? new Date(String(assignment.acceptedAt)) : undefined,
+      collectedAt: assignment.collectedAt ? new Date(String(assignment.collectedAt)) : undefined,
+      deliveredAt: assignment.deliveredAt ? new Date(String(assignment.deliveredAt)) : undefined,
+    })) as DriverAssignment[];
+  } catch {
+    return mockDriverAssignments;
+  }
 };
 
+let state: { assignments: DriverAssignment[] } = { assignments: loadAssignments() };
+
 const listeners = new Set<() => void>();
-const notify = () => listeners.forEach(fn => fn());
+const notify = () => {
+  if (typeof window !== 'undefined') {
+    try { localStorage.setItem('driverStore', JSON.stringify(state)); } catch (error) { console.error('Error saving driver assignments:', error); }
+  }
+  listeners.forEach(fn => fn());
+};
 
 const enrichAssignment = (assignment: DriverAssignment): DriverAssignment => ({
   ...assignment,
