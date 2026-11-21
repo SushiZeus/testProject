@@ -1102,7 +1102,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         if (!roleStage) return;
         const action = flow.status === 'PENDING_CONTACT_PERSON' ? 'Select payer'
           : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment; proof is optional'
-            : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Confirm reported client payment'
+            : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Payments Reflected · declaration confirmation'
               : flow.status === 'PENDING_DECLARATION_MANAGER' ? 'Review declaration request'
                 : flow.status === 'OFFICE_PENDING_COO' ? 'Review office payment'
               : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Queue, pay, or approve for Cashier'
@@ -1131,7 +1131,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         const assignedContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
         const assignedStage =
           (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
-          (['operation_clerk', 'operations_manager'].includes(user.role) && flow.status === 'CLIENT_PROOF_SUBMITTED') ||
           (user.role === 'operations_manager' && flow.status === 'OFFICE_PENDING_OPERATIONS') ||
           (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
           (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
@@ -1143,8 +1142,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           fileId: file.id,
           fileNumber: file.fileNumber,
           description: flow.status === 'PENDING_CONTACT_PERSON' ? 'Select who will pay this charge'
-            : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment; proof is optional'
-              : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Confirm funds received · Payments Reflected'
+            : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Attach payment proof and mark paid'
               : flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
             : flow.status === 'OFFICE_PENDING_COO' ? 'COO review'
               : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Finance payment prioritization'

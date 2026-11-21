@@ -260,7 +260,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     PENDING_DECLARATION_MANAGER: 'Pending · Declaration Manager',
     PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Pending · Documentation Officer' : 'Pending · Assigned Declarant',
     CLIENT_PAYMENT_PENDING: 'Awaiting Client Payment',
-    CLIENT_PROOF_SUBMITTED: 'Pending · Declaration Confirmation',
+    CLIENT_PROOF_SUBMITTED: 'Pending · Payments Reflected',
     OFFICE_PENDING_COO: 'Pending · COO',
     OFFICE_PENDING_FINANCE: 'Pending · Finance Manager',
     OFFICE_ON_QUEUE: 'Queued · Finance Manager',
@@ -272,7 +272,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     PENDING_DECLARATION_MANAGER: 'Next approver: Declaration Manager',
     PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Next action: Documentation Officer selects payer' : 'Next action: Assigned Declarant selects payer',
     CLIENT_PAYMENT_PENDING: 'Next action: Client payment; report paid with optional proof',
-    CLIENT_PROOF_SUBMITTED: 'Next action: Declaration Clerk/Declarant or Manager confirms payment',
+    CLIENT_PROOF_SUBMITTED: 'Next action: Declaration team selects Payments Reflected',
     OFFICE_PENDING_COO: 'Next approver: COO',
     OFFICE_PENDING_FINANCE: 'Next approver: Finance Manager',
     OFFICE_ON_QUEUE: user?.role === 'cashier' ? 'Queued · Finance Manager must release this request before payment' : 'Next action: Finance Manager releases or pays this queued request',
@@ -325,7 +325,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       {status === 'CLIENT_PAYMENT_PENDING' && isContact && (
         <div className="space-y-2"><Label>Client payment proof (optional)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><p className="text-xs text-slate-500">You can report the payment as paid without attaching proof.</p><Button size="sm" onClick={reportClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button></div>
       )}
-      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported the client payment as made. Confirm the payment to complete this stage.</p><Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />Confirm {kind === 'TAX' ? 'TAX' : 'WHARFAGE'} PAID</Button></div>}
+      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported payment. Confirm it has reached the account to complete this declaration payment stage.</p><Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />Payments Reflected</Button></div>}
       {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && (
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false)}>Reject</Button></div></div>
       )}
