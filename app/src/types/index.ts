@@ -465,6 +465,10 @@ export interface ShipmentFile {
   deliveryDestination?: string;
   deliveryInstructions?: string;
   deliveryScheduledAt?: Date;
+  deliveryNoteUrl?: string;
+  deliveryNoteName?: string;
+  deliveryNoteUploadedAt?: Date;
+  deliveryNoteUploadedBy?: string;
   deliveryDetailsUpdatedAt?: Date;
   deliveryDetailsUpdatedBy?: string;
   requestedTruckSize?: TruckSize; // SMALL or BIG truck size requested by delivery clerk

@@ -798,15 +798,12 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                             <p className="font-medium">{file.client?.name}</p>
                           </td>
                           <td className="py-4 px-4">
-                            <div className="flex max-w-[360px] flex-wrap gap-1">
-                              {getShipmentDisplayStatuses(file)
-                                .filter((status) => !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status)))
-                                .map((status) => (
-                                  <Badge key={status} variant="secondary" className={cn('text-xs', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))}>
-                                    {status.replace(/_/g, ' ')}
-                                  </Badge>
-                                ))}
-                            </div>
+                            {(() => {
+                              const statuses = getShipmentDisplayStatuses(file)
+                                .filter((status) => !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status)));
+                              const status = statuses[0] || file.status;
+                              return <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={status.replace(/_/g, ' ')}>{status.replace(/_/g, ' ')}</Badge>;
+                            })()}
                           </td>
                           <td className="py-4 px-4">
                             {(file.taxAssessmentUrl || file.taxDocumentUrl) ? (

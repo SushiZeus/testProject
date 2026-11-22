@@ -1469,15 +1469,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                           <td className="py-4 px-4">
                             {user?.role === 'permits_clerk' ? (
                               <Badge variant="secondary" className="text-xs">{hasPendingPermits(file) ? 'PERMITS REQUIRED' : 'PERMIT REVIEW'}</Badge>
-                            ) : (
-                              <div className="flex flex-wrap gap-1.5">
-                                {getOperationsFileStatuses(file).map((status) => (
-                                  <Badge key={status} variant="secondary" className={cn('text-xs', statusColors[status])}>
-                                    {status.replace(/_/g, ' ')}
-                                  </Badge>
-                                ))}
-                              </div>
-                            )}
+                            ) : (() => {
+                                const status = getOperationsFileStatuses(file)[0] || file.status;
+                                return <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[status])} title={status.replace(/_/g, ' ')}>{status.replace(/_/g, ' ')}</Badge>;
+                              })()}
                           </td>
                           <td className="py-4 px-4">
                             {file.assignedOperationClerk ? (

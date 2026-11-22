@@ -385,17 +385,16 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                   <thead>
                     <tr className="border-b">
                       <th className="text-left py-3 px-4 font-medium text-gray-500">File Number</th>
-                      <th className="text-left py-3 px-4 font-medium text-gray-500">Type</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Client</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Status</th>
-                      <th className="text-left py-3 px-4 font-medium text-gray-500">Shipping Details</th>
+                      <th className="text-left py-3 px-4 font-medium text-gray-500">Shipment</th>
                       <th className="text-left py-3 px-4 font-medium text-gray-500">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredFiles.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="py-8 text-center text-gray-500">
+                        <td colSpan={5} className="py-8 text-center text-gray-500">
                           <Ship className="w-12 h-12 mx-auto mb-3 opacity-50" />
                           <p>No SEA shipment files found</p>
                         </td>
@@ -406,13 +405,8 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                           <td className="py-4 px-4">
                             <div>
                               <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-mono font-medium" />
-                              <p className="text-sm text-gray-500">SEA</p>
+                              <p className="text-xs text-gray-500">SEA · {file.shipmentType}</p>
                             </div>
-                          </td>
-                          <td className="py-4 px-4">
-                            <Badge variant="secondary" className={file.shipmentType === 'IMPORT' ? 'bg-green-100 text-green-700' : 'bg-purple-100 text-purple-700'}>
-                              {file.shipmentType}
-                            </Badge>
                           </td>
                           <td className="py-4 px-4">
                             <p className="font-medium">{file.client?.name}</p>
@@ -422,51 +416,8 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                               {getShipmentDisplayStatus(file).replace(/_/g, ' ')}
                             </Badge>
                           </td>
-                          <td className="py-4 px-4">
-                            <div className="text-xs space-y-1">
-                              {/* Container Type */}
-                              {file.seaFreightType && (
-                                <p className="font-semibold text-blue-600">
-                                  {file.seaFreightType === 'LCL' ? 'LCL (Less than Container Load)' : 'FCL (Full Container Load)'}
-                                </p>
-                              )}
-                              
-                              {/* BL Information */}
-                              {file.blType && file.blNumber && (
-                                <p className="text-gray-600">{file.blType}: {file.blNumber}</p>
-                              )}
-                              
-                              {/* Container Quantities for FCL */}
-                              {file.seaFreightType === 'FCL' && (
-                                <>
-                                  {file.fcl20ftQuantity && (
-                                    <p className="text-gray-600">📦 20ft: {file.fcl20ftQuantity} container(s)</p>
-                                  )}
-                                  {file.fcl40ftQuantity && (
-                                    <p className="text-gray-600">📦 40ft: {file.fcl40ftQuantity} container(s)</p>
-                                  )}
-                                  {file.fclContainerOtherDescription && (
-                                    <p className="text-gray-600">📦 Other: {file.fclContainerOtherDescription}</p>
-                                  )}
-                                </>
-                              )}
-                              
-                              {/* D.O Number */}
-                              {file.doNumber && <p className="text-gray-600">D.O: {file.doNumber}</p>}
-                              
-                              {/* Container Numbers */}
-                              {file.containerNumbers && <p className="text-gray-600">Containers: {file.containerNumbers}</p>}
-                              
-                              {/* Cargo Description */}
-                              {file.cargoDescription && (
-                                <p className="text-gray-500 italic">Cargo: {file.cargoDescription.substring(0, 50)}{file.cargoDescription.length > 50 ? '...' : ''}</p>
-                              )}
-                              
-                              {/* No details message */}
-                              {!file.seaFreightType && !file.blType && !file.blNumber && !file.doNumber && !file.containerNumbers && !file.fcl20ftQuantity && !file.fcl40ftQuantity && !file.fclContainerOtherDescription && (
-                                <p className="text-gray-400 italic">No shipping details yet</p>
-                              )}
-                            </div>
+                          <td className="py-4 px-4 text-sm text-slate-600">
+                            {[file.seaFreightType, file.blNumber ? `BL ${file.blNumber}` : undefined, file.doNumber ? `DO ${file.doNumber}` : undefined].filter(Boolean).join(' · ') || 'Details in file'}
                           </td>
                           <td className="py-4 px-4">
                             <div className="flex items-center gap-2 flex-wrap">

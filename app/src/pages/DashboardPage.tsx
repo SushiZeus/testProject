@@ -25,7 +25,7 @@ import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
+import { getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
@@ -104,6 +104,10 @@ interface RecentFileCardProps {
 }
 
 function RecentFileCard({ file, onClick, navigate, hideShippingStatuses = false }: RecentFileCardProps) {
+  const currentStatus = getShipmentDisplayStatus(file);
+  const visibleStatus = hideShippingStatuses && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(currentStatus)
+    ? file.status
+    : currentStatus;
   return (
     <div
       onClick={onClick}
@@ -118,14 +122,10 @@ function RecentFileCard({ file, onClick, navigate, hideShippingStatuses = false 
           <p className="text-sm text-gray-500">{file.client?.name}</p>
         </div>
       </div>
-      <div className="flex flex-col items-end gap-2">
-        <div className="flex max-w-[420px] flex-wrap justify-end gap-1">
-          {getShipmentDisplayStatuses(file).filter((status) => !(hideShippingStatuses && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status))).map((status) => (
-            <Badge key={status} variant="secondary" className={cn('text-xs', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))}>
-              {status.replace(/_/g, ' ')}
-            </Badge>
-          ))}
-        </div>
+      <div className="flex items-center gap-2">
+        <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[visibleStatus as FileStatus] || (visibleStatus.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={visibleStatus.replace(/_/g, ' ')}>
+          {visibleStatus.replace(/_/g, ' ')}
+        </Badge>
         <ArrowRight className="w-4 h-4 text-gray-400" />
       </div>
     </div>
@@ -1394,33 +1394,18 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                           {file.transportMode === 'RAIL' && <Train className="w-6 h-6 text-amber-600" />}
                         </div>
                         <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-semibold" />
-                            <Badge variant="secondary" className="text-xs bg-blue-100 text-blue-700">
-                              {file.transportMode}
-                            </Badge>
-                            <Badge variant="secondary" className="text-xs bg-green-100 text-green-700">
-                              {file.shipmentType}
-                            </Badge>
-                          </div>
-                          <p className="text-sm text-gray-700 mt-1 font-medium">{file.client?.name}</p>
-                          <div className="flex items-center gap-4 mt-2 text-xs text-gray-600">
-                            <span>Type: {file.shipmentType}</span>
-                            <span>•</span>
-                            <span>Mode: {file.transportMode}</span>
-                            <span>•</span>
-                            <span>Created: {new Date(file.createdAt).toLocaleDateString('en-GB')}</span>
-                          </div>
+                          <ShipmentFileLink fileId={file.id} fileNumber={file.fileNumber} navigate={navigate} className="font-semibold" />
+                          <p className="mt-1 text-sm text-gray-600">{file.client?.name} <span className="text-gray-400">·</span> {file.transportMode} <span className="text-gray-400">·</span> {file.shipmentType}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-4">
-                        <div className="flex max-w-[420px] flex-wrap justify-end gap-1">
-                          {getShipmentDisplayStatuses(file).filter((status) => !hiddenForPermitsClerk(status)).map((status) => (
-                            <Badge key={status} variant="secondary" className={cn('text-xs font-medium', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))}>
-                              {status.replace(/_/g, ' ')}
-                            </Badge>
-                          ))}
-                        </div>
+                        {(() => {
+                          const primaryStatus = getShipmentDisplayStatus(file);
+                          const visibleStatus = hiddenForPermitsClerk(primaryStatus)
+                            ? getShipmentDisplayStatuses(file).find((status) => !hiddenForPermitsClerk(status)) || file.status
+                            : primaryStatus;
+                          return <Badge variant="secondary" className={cn('max-w-52 truncate text-xs font-medium', statusColors[visibleStatus as FileStatus] || (visibleStatus.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={visibleStatus.replace(/_/g, ' ')}>{visibleStatus.replace(/_/g, ' ')}</Badge>;
+                        })()}
                         <ArrowRight className="w-5 h-5 text-gray-400" />
                       </div>
                     </div>

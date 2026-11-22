@@ -208,6 +208,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
       ['Wharfage Documents', file.wharfageDocumentUrl], ['Release Order', file.releaseOrderUrl],
       ['Permit Invoice', file.permitInvoiceUrl], ['Permit Document', file.permitDocumentUrl],
       ['Delivery Order Invoice', file.deliveryOrderInvoiceUrl], ['Delivery Order', file.deliveryOrderDocumentUrl], ['Drop Off Document', file.dropOffDocumentUrl],
+      ['Delivery Note', file.deliveryNoteUrl],
       ['Delivery Order Payment Invoice', file.doPaymentRequestInvoiceUrl], ['Delivery Order Charges Invoice', file.doChargesInvoiceUrl],
       ['Port Charges Invoice', file.portChargesInvoiceUrl], ['Port Charges', file.portChargesUrl],
       ['Swissport Charges', file.swissportChargesUrl], ['Cargo Verification Form', file.cargoVerificationDocumentUrl],
