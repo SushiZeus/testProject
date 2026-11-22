@@ -35,6 +35,21 @@ import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { mockUsers } from '@/data/mockData';
 
+const deliveryReadyStatuses: ShipmentFile['status'][] = [
+  'CARGO_CLEARED',
+  'OPERATIONS_DONE',
+  'MOVED_TO_DELIVERY',
+  'COMMERCIAL_APPROVED',
+];
+const deliveryInProgressStatuses: ShipmentFile['status'][] = [
+  'DRIVER_REQUESTED',
+  'DRIVER_ASSIGNED',
+  'DRIVER_COLLECTING_CARGO',
+  'CARGO_COLLECTED_FROM_ICD',
+  'CARGO_COLLECTED_FROM_AIRPORT',
+  'SHIPMENT_AT_WAREHOUSE',
+];
+
 interface DeliveryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
 }
@@ -56,16 +71,12 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   const [deliveryNoteFile, setDeliveryNoteFile] = useState<File | null>(null);
   const [savingDeliveryDetails, setSavingDeliveryDetails] = useState(false);
 
-  // Delivery files - those with DRIVER_REQUESTED status that need assignment
-  const deliveryFiles = files.filter((f: ShipmentFile) =>
-    f.status === 'OPERATIONS_DONE' ||
-    f.status === 'MOVED_TO_DELIVERY' ||
-    f.status === 'DRIVER_REQUESTED' ||
-    f.status === 'DRIVER_ASSIGNED' ||
-    f.status === 'DRIVER_COLLECTING_CARGO' ||
-    f.status === 'CARGO_COLLECTED_FROM_ICD' ||
-    f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
-    f.status === 'DELIVERED_TO_CLIENT'
+  // Keep every file from delivery handoff through final delivery in this queue.
+  const deliveryFiles = files.filter((file: ShipmentFile) =>
+    deliveryReadyStatuses.includes(file.status) ||
+    deliveryInProgressStatuses.includes(file.status) ||
+    file.status === 'DELIVERED_TO_CLIENT' ||
+    file.status === 'COMPLETED'
   );
 
   const filteredFiles = deliveryFiles.filter((file: ShipmentFile) => {
@@ -74,14 +85,9 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
       file.client?.name.toLowerCase().includes(searchQuery.toLowerCase());
 
     if (activeTab === 'all') return matchesSearch;
-    if (activeTab === 'pending') return matchesSearch && (file.status === 'OPERATIONS_DONE' || file.status === 'MOVED_TO_DELIVERY' || file.status === 'DRIVER_REQUESTED');
-    if (activeTab === 'assigned') return matchesSearch && (
-      file.status === 'DRIVER_ASSIGNED' ||
-      file.status === 'DRIVER_COLLECTING_CARGO' ||
-      file.status === 'CARGO_COLLECTED_FROM_ICD' ||
-      file.status === 'CARGO_COLLECTED_FROM_AIRPORT'
-    );
-    if (activeTab === 'completed') return matchesSearch && file.status === 'DELIVERED_TO_CLIENT';
+    if (activeTab === 'pending') return matchesSearch && (deliveryReadyStatuses.includes(file.status) || file.status === 'DRIVER_REQUESTED');
+    if (activeTab === 'assigned') return matchesSearch && deliveryInProgressStatuses.includes(file.status) && file.status !== 'DRIVER_REQUESTED';
+    if (activeTab === 'completed') return matchesSearch && (file.status === 'DELIVERED_TO_CLIENT' || file.status === 'COMPLETED');
     return matchesSearch;
   });
 
@@ -189,14 +195,9 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   };
 
   const stats = {
-    pending: deliveryFiles.filter((f: ShipmentFile) => f.status === 'OPERATIONS_DONE' || f.status === 'MOVED_TO_DELIVERY' || f.status === 'DRIVER_REQUESTED').length,
-    assigned: deliveryFiles.filter((f: ShipmentFile) =>
-      f.status === 'DRIVER_ASSIGNED' ||
-      f.status === 'DRIVER_COLLECTING_CARGO' ||
-      f.status === 'CARGO_COLLECTED_FROM_ICD' ||
-      f.status === 'CARGO_COLLECTED_FROM_AIRPORT'
-    ).length,
-    completed: deliveryFiles.filter((f: ShipmentFile) => f.status === 'DELIVERED_TO_CLIENT').length,
+    pending: deliveryFiles.filter((file) => deliveryReadyStatuses.includes(file.status) || file.status === 'DRIVER_REQUESTED').length,
+    assigned: deliveryFiles.filter((file) => deliveryInProgressStatuses.includes(file.status) && file.status !== 'DRIVER_REQUESTED').length,
+    completed: deliveryFiles.filter((file) => file.status === 'DELIVERED_TO_CLIENT' || file.status === 'COMPLETED').length,
   };
 
   return (
@@ -257,7 +258,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
             <div>
               <CardTitle>Shipment Files</CardTitle>
-              <CardDescription>Request drivers and manage deliveries</CardDescription>
+              <CardDescription>Track delivery handoff, address, driver assignment, delivery note, and completion</CardDescription>
             </div>
             <div className="flex items-center gap-3">
               <div className="relative">
@@ -279,7 +280,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
           <Tabs value={activeTab} onValueChange={setActiveTab}>
             <TabsList className="mb-4">
               <TabsTrigger value="all">All Files</TabsTrigger>
-              <TabsTrigger value="pending">Pending Drivers</TabsTrigger>
+              <TabsTrigger value="pending">Ready &amp; Driver Request</TabsTrigger>
               <TabsTrigger value="assigned">In Progress</TabsTrigger>
               <TabsTrigger value="completed">Delivered</TabsTrigger>
             </TabsList>
@@ -315,9 +316,10 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                           </td>
                           <td className="py-4 px-4">
                             <p className="font-medium">{file.client?.name}</p>
-                            {file.deliveryDestination && <p className="mt-1 max-w-xs truncate text-xs text-slate-500" title={file.deliveryDestination}>{file.deliveryDestination}</p>}
+                            <p className="mt-1 max-w-xs truncate text-xs text-slate-500" title={file.deliveryDestination || 'Delivery address not recorded'}>{file.deliveryDestination || 'Address not recorded'}</p>
+                            {file.deliveryScheduledAt && <p className="mt-1 text-xs text-slate-500">Scheduled {new Date(file.deliveryScheduledAt).toLocaleString()}</p>}
                             <p className={cn('mt-1 text-xs', file.deliveryNoteUrl ? 'text-emerald-700' : 'text-amber-700')}>
-                              {file.deliveryNoteUrl ? 'Delivery note attached' : 'Delivery note required'}
+                              Delivery note {file.deliveryNoteUrl ? 'uploaded' : 'required'}
                             </p>
                           </td>
                           <td className="py-4 px-4">
@@ -329,14 +331,19 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                             {file.assignedDriver ? (
                               <span className="text-sm">{file.assignedDriver.name}</span>
                             ) : (
-                              <span className="text-sm text-gray-400">Not assigned</span>
+                              <span className="text-sm text-gray-400">{file.status === 'DRIVER_REQUESTED' ? `Requested · ${file.requestedTruckSize || 'truck'}` : 'Not assigned'}</span>
                             )}
                           </td>
                           <td className="py-4 px-4">
                             <div className="flex items-center gap-2 flex-wrap">
                               {user?.role === 'delivery_clerk' && (
                                 <Button size="sm" variant="outline" onClick={() => openDeliveryDetails(file)}>
-                              {file.deliveryDestination && file.deliveryNoteUrl ? 'Edit delivery details' : 'Add delivery details'}
+                                  {file.deliveryDestination && file.deliveryNoteUrl ? 'Edit details' : 'Add details'}
+                                </Button>
+                              )}
+                              {file.deliveryNoteUrl && (
+                                <Button size="sm" variant="outline" onClick={() => window.open(file.deliveryNoteUrl, '_blank')}>
+                                  <FileText className="mr-1 h-3 w-3" /> Delivery note
                                 </Button>
                               )}
                               <Button variant="ghost" size="sm" onClick={() => navigate('files/:id', { id: file.id })}>
@@ -358,7 +365,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                               )}
 
                               {/* REQUEST DRIVER button - only for delivery clerk and when status is DRIVER_REQUESTED */}
-                              {user?.role === 'delivery_clerk' && (file.status === 'OPERATIONS_DONE' || file.status === 'DRIVER_REQUESTED') && (
+                              {user?.role === 'delivery_clerk' && (deliveryReadyStatuses.includes(file.status) || file.status === 'DRIVER_REQUESTED') && (
                                 <Button
                                   size="sm"
                                   onClick={() => handleRequestDriver(file)}

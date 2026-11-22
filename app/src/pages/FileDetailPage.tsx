@@ -445,6 +445,34 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                     </div>
                   </div>
 
+                  {(file.deliveryDestination || file.deliveryScheduledAt || file.deliveryNoteUrl || file.requestedTruckSize || file.assignedDriverId || file.status === 'CARGO_CLEARED' || file.status === 'OPERATIONS_DONE' || file.status === 'MOVED_TO_DELIVERY' || file.status === 'DRIVER_REQUESTED' || file.status === 'DRIVER_ASSIGNED' || file.status === 'DRIVER_COLLECTING_CARGO' || file.status === 'CARGO_COLLECTED_FROM_ICD' || file.status === 'CARGO_COLLECTED_FROM_AIRPORT' || file.status === 'DELIVERED_TO_CLIENT') && (
+                    <>
+                      <Separator />
+                      <div>
+                        <h3 className="mb-3 text-sm font-medium text-gray-500">Delivery</h3>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div className="rounded-lg border bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Delivery address</p>
+                            <p className="font-medium">{file.deliveryDestination || 'Not recorded'}</p>
+                          </div>
+                          <div className="rounded-lg border bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Scheduled delivery</p>
+                            <p className="font-medium">{file.deliveryScheduledAt ? new Date(file.deliveryScheduledAt).toLocaleString() : 'Not scheduled'}</p>
+                          </div>
+                          <div className="rounded-lg border bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Driver / truck</p>
+                            <p className="font-medium">{file.assignedDriver?.name || (file.assignedDriverId ? getUserById(file.assignedDriverId)?.name : undefined) || (file.requestedTruckSize ? `${file.requestedTruckSize} truck requested` : 'Not assigned')}</p>
+                          </div>
+                          <div className="rounded-lg border bg-gray-50 p-3">
+                            <p className="text-xs text-gray-500">Delivery note</p>
+                            {file.deliveryNoteUrl ? <a href={file.deliveryNoteUrl} target="_blank" rel="noreferrer" className="font-medium text-blue-700 underline">{file.deliveryNoteName || 'View delivery note'}</a> : <p className="font-medium">Not uploaded</p>}
+                          </div>
+                          {file.deliveryInstructions && <div className="rounded-lg border bg-gray-50 p-3 sm:col-span-2"><p className="text-xs text-gray-500">Delivery instructions</p><p className="whitespace-pre-wrap font-medium">{file.deliveryInstructions}</p></div>}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
                   <Separator />
 
                   <div>

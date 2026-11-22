@@ -112,6 +112,10 @@ function canAccessRoute(route: AppRoute, role: UserRole): boolean {
     return role === 'documentation_officer' || role === 'administrator';
   }
 
+  if (route === 'delivery') {
+    return role === 'delivery_clerk' || role === 'operations_manager' || role === 'administrator';
+  }
+
   const hrOnlyRoute =
     route === 'drivers' ||
     route === 'drivers-management' ||

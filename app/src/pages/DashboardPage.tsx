@@ -705,10 +705,10 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         ];
       case 'delivery_clerk':
         const readyForDeliveryFiles = files.filter((f: ShipmentFile) => 
-          f.status === 'OPERATIONS_DONE' || f.status === 'CARGO_CLEARED'
+          f.status === 'OPERATIONS_DONE' || f.status === 'CARGO_CLEARED' || f.status === 'MOVED_TO_DELIVERY' || f.status === 'COMMERCIAL_APPROVED'
         );
         const inDelivery = files.filter((f: ShipmentFile) => 
-          f.status === 'DRIVER_ASSIGNED' || f.status === 'DRIVER_COLLECTING_CARGO'
+          f.status === 'DRIVER_REQUESTED' || f.status === 'DRIVER_ASSIGNED' || f.status === 'DRIVER_COLLECTING_CARGO' || f.status === 'CARGO_COLLECTED_FROM_ICD' || f.status === 'CARGO_COLLECTED_FROM_AIRPORT' || f.status === 'SHIPMENT_AT_WAREHOUSE'
         );
         const deliveredFiles = files.filter((f: ShipmentFile) => 
           f.status === 'DELIVERED_TO_CLIENT'

@@ -86,6 +86,12 @@ const navItems: NavItem[] = [
     roles: ['operations_manager', 'operation_clerk', 'permits_clerk', 'administrator']
   },
   {
+    label: 'Delivery',
+    icon: Truck,
+    href: 'delivery',
+    roles: ['delivery_clerk', 'operations_manager', 'administrator']
+  },
+  {
     label: 'Shipping Line',
     icon: Truck,
     href: 'shipping-line',
@@ -240,6 +246,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       'files/open': ['/files'],
       'declaration': ['/declaration'],
       'operations': ['/operations'],
+      'delivery': ['/delivery'],
       'shipping-line': ['/shipping-line'],
       'petty-cash': ['/petty-cash'],
       'accounts': ['/accounts'],
