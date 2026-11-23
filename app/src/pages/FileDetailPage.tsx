@@ -51,6 +51,7 @@ import { getFileProgress } from '@/utils/fileProgress';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
+import { getDeliveryDisplayStatus, isDeliveryKeyDocument } from '@/utils/delivery';
 
 interface TimelineItemProps {
   status: string;
@@ -164,6 +165,7 @@ interface FileDetailPageProps {
 
 export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
   const { user } = useAuthStore();
+  const isDeliveryClerk = user?.role === 'delivery_clerk';
   const { getFileById, getActivityLogs, addComment, addDocument } = useFileStore();
   const { getDocuments } = useDocumentStore();
   const { markFileNotificationsAsRead } = useNotificationStore();
@@ -232,6 +234,16 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
     });
     return documents.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
   })() : [];
+  const visibleShipmentDocuments = isDeliveryClerk
+    ? shipmentDocuments.filter((document) => isDeliveryKeyDocument(`${document.documentName} ${document.documentType}`))
+    : shipmentDocuments;
+  const visibleActivityLogs = isDeliveryClerk
+    ? activityLogs.filter((log) => {
+      const activity = `${log.action} ${log.description}`;
+      return /delivery|driver|truck|cargo.collect|warehouse|operations.done|moved.to.delivery/i.test(activity) &&
+        !/tax|wharfage|port charges|swissport|payment|permit|finance|cashier|declaration|clearance/i.test(activity);
+    })
+    : activityLogs;
 
   const assignedContacts = file ? [
     { user: file.contactPerson || (file.contactPersonId ? getUserById(file.contactPersonId) : undefined), role: 'File Contact Person' },
@@ -241,7 +253,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
     { user: file.assignedShippingLineClerk || (file.assignedShippingLineClerkId ? getUserById(file.assignedShippingLineClerkId) : undefined), role: 'Shipping Line Clerk' },
     { user: file.assignedDeliveryClerkId ? getUserById(file.assignedDeliveryClerkId) : undefined, role: 'Delivery Clerk' },
     { user: file.assignedDriver || (file.assignedDriverId ? getUserById(file.assignedDriverId) : undefined), role: 'Driver' },
-  ].filter((assignment) => assignment.user) : [];
+  ].filter((assignment) => assignment.user && (!isDeliveryClerk || ['Delivery Clerk', 'Driver'].includes(assignment.role))) : [];
 
 
   if (!file) {
@@ -256,10 +268,12 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
     );
   }
 
-  const shipmentStatuses = getShipmentDisplayStatuses(file).filter((status) =>
-    !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status))
-  );
-  const shipmentPendingActions = getShipmentPendingActions(file).filter((action) =>
+  const shipmentStatuses = isDeliveryClerk
+    ? [getDeliveryDisplayStatus(file)]
+    : getShipmentDisplayStatuses(file).filter((status) =>
+      !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status))
+    );
+  const shipmentPendingActions = isDeliveryClerk ? [] : getShipmentPendingActions(file).filter((action) =>
     !(user?.role === 'permits_clerk' && /Swissport|Delivery Order/i.test(action))
   );
   const fileProgress = getFileProgress(file);
@@ -340,7 +354,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
         </div>
       </div>
 
-      <Card>
+      {!isDeliveryClerk && <Card>
         <CardContent className="p-4">
           <div className="flex justify-between text-sm mb-2">
             <span className="text-gray-600">File Progress</span>
@@ -364,18 +378,18 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
             <span className="text-right">{fileProgress.nextStage ? `Next: ${fileProgress.nextStage}` : 'Invoicing complete'}</span>
           </div>
         </CardContent>
-      </Card>
+      </Card>}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {!isDeliveryClerk && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <PermitPaymentPanel file={file} />
         {file.taxDocumentUrl && <DeclarationPaymentPanel file={file} kind="TAX" />}
         {file.transportMode === 'SEA' && file.wharfageDocumentUrl && <DeclarationPaymentPanel file={file} kind="WHARFAGE" />}
         {file.transportMode === 'SEA' && hasPortChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
         {file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
         {file.transportMode === 'SEA' && file.doPaymentRequestInvoiceUrl && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER_APPLICATION" invoiceUrl={file.doPaymentRequestInvoiceUrl} amount={file.doPaymentRequestAmount} currency={file.doPaymentRequestCurrency} />}
-      </div>
+      </div>}
 
-      {(file.proformaInvoiceValue != null || file.clientInvoiceAmount != null) && (
+      {!isDeliveryClerk && (file.proformaInvoiceValue != null || file.clientInvoiceAmount != null) && (
         <Card>
           <CardHeader><CardTitle>Accounts &amp; Invoicing</CardTitle><CardDescription>PFI and client invoice values for this shipment.</CardDescription></CardHeader>
           <CardContent className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -445,7 +459,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                     </div>
                   </div>
 
-                  {(file.deliveryDestination || file.deliveryScheduledAt || file.deliveryNoteUrl || file.requestedTruckSize || file.assignedDriverId || file.status === 'CARGO_CLEARED' || file.status === 'OPERATIONS_DONE' || file.status === 'MOVED_TO_DELIVERY' || file.status === 'DRIVER_REQUESTED' || file.status === 'DRIVER_ASSIGNED' || file.status === 'DRIVER_COLLECTING_CARGO' || file.status === 'CARGO_COLLECTED_FROM_ICD' || file.status === 'CARGO_COLLECTED_FROM_AIRPORT' || file.status === 'DELIVERED_TO_CLIENT') && (
+                  {(isDeliveryClerk || file.deliveryDestination || file.deliveryScheduledAt || file.deliveryNoteUrl || file.requestedTruckSize || file.assignedDriverId || file.status === 'CARGO_CLEARED' || file.status === 'OPERATIONS_DONE' || file.status === 'MOVED_TO_DELIVERY' || file.status === 'COMMERCIAL_APPROVED' || file.status === 'DRIVER_REQUESTED' || file.status === 'DRIVER_ASSIGNED' || file.status === 'DRIVER_COLLECTING_CARGO' || file.status === 'CARGO_COLLECTED_FROM_ICD' || file.status === 'CARGO_COLLECTED_FROM_AIRPORT' || file.status === 'SHIPMENT_AT_WAREHOUSE' || file.status === 'DELIVERED_TO_CLIENT' || file.status === 'COMPLETED') && (
                     <>
                       <Separator />
                       <div>
@@ -473,6 +487,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                     </>
                   )}
 
+                  {!isDeliveryClerk && <>
                   <Separator />
 
                   <div>
@@ -498,7 +513,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                   </div>
 
                   {/* Arrival Dates Section */}
-                  {(file.eta || file.etb || file.carryInDate || file.manifestComparisonDate || file.wharfageDate) && (
+                  {!isDeliveryClerk && (file.eta || file.etb || file.carryInDate || file.manifestComparisonDate || file.wharfageDate) && (
                     <>
                       <Separator />
                       <div>
@@ -567,7 +582,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                   )}
 
                   {/* Payment Dates Section */}
-                  {(file.taxPaymentConfirmedAt || file.wharfagePaymentConfirmedAt) && (
+                  {!isDeliveryClerk && (file.taxPaymentConfirmedAt || file.wharfagePaymentConfirmedAt) && (
                     <>
                       <Separator />
                       <div>
@@ -605,7 +620,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                   )}
 
                   {/* Verification Photos Section */}
-                  {file.verificationPhotos && file.verificationPhotos.length > 0 && (
+                  {!isDeliveryClerk && file.verificationPhotos && file.verificationPhotos.length > 0 && (
                     <>
                       <Separator />
                       <div>
@@ -642,6 +657,8 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                       </div>
                     </>
                   )}
+
+                  </>}
 
                   {/* Release Order Section */}
                   {file.releaseOrderUrl && (
@@ -699,7 +716,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                     <div>
                       <CardTitle>Uploaded Documents</CardTitle>
                       <CardDescription>
-                        {shipmentDocuments.length} document(s) uploaded
+                        {visibleShipmentDocuments.length} document(s) available
                       </CardDescription>
                     </div>
                     {user?.role === 'documentation_officer' && (
@@ -712,7 +729,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-3">
-                    {shipmentDocuments.length === 0 ? (
+                    {visibleShipmentDocuments.length === 0 ? (
                       <div className="text-center py-8 text-gray-500">
                         <Paperclip className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No documents uploaded</p>
@@ -724,7 +741,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                         )}
                       </div>
                     ) : (
-                      shipmentDocuments.map((doc: ShippingDocument) => (
+                      visibleShipmentDocuments.map((doc: ShippingDocument) => (
                         <DocumentCard key={doc.id} document={doc} />
                       ))
                     )}
@@ -740,13 +757,13 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                 </CardHeader>
                 <CardContent>
                   <div className="space-y-0">
-                    {activityLogs.length === 0 ? (
+                    {visibleActivityLogs.length === 0 ? (
                       <div className="text-center py-8 text-gray-500">
                         <History className="w-12 h-12 mx-auto mb-3 opacity-50" />
                         <p>No activity recorded</p>
                       </div>
                     ) : (
-                      activityLogs.map((log, index: number) => (
+                      visibleActivityLogs.map((log, index: number) => (
                         <TimelineItem
                           key={log.id}
                           status={log.action}
@@ -842,7 +859,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                   <span className="text-gray-500">Last Updated</span>
                   <span>{new Date(file.updatedAt).toLocaleDateString()}</span>
                 </div>
-                {file.taxPaymentConfirmedAt && (
+                {!isDeliveryClerk && file.taxPaymentConfirmedAt && (
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-500">Tax Paid</span>
                     <span className="text-green-600 font-medium">
@@ -850,7 +867,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
                     </span>
                   </div>
                 )}
-                {file.wharfagePaymentConfirmedAt && (
+                {!isDeliveryClerk && file.wharfagePaymentConfirmedAt && (
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-500">Wharfage Paid</span>
                     <span className="text-green-600 font-medium">
@@ -864,7 +881,13 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
 
               <div className="space-y-2">
                 <p className="text-sm font-medium text-gray-500">Next Steps</p>
-                {shipmentPendingActions.length > 0 ? (
+                {isDeliveryClerk ? (
+                  <ul className="space-y-1.5 text-sm text-slate-700">
+                    <li>{file.deliveryDestination ? 'Delivery address recorded.' : 'Delivery address still needs to be recorded.'}</li>
+                    <li>{file.assignedDriver?.name || file.assignedDriverId ? 'Driver assigned.' : file.requestedTruckSize ? `${file.requestedTruckSize} truck requested.` : 'Driver not yet assigned.'}</li>
+                    <li>{file.deliveryNoteUrl ? 'Delivery note uploaded.' : 'Delivery note can be uploaded before or after delivery.'}</li>
+                  </ul>
+                ) : shipmentPendingActions.length > 0 ? (
                   <ul className="space-y-1.5 text-sm text-slate-700">
                     {shipmentPendingActions.map((action) => <li key={action}>{action}</li>)}
                   </ul>

@@ -22,6 +22,8 @@ import { useDocumentStore } from '@/store/documentStore';
 import type { Document } from '@/types/document';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
+import { useFileStore } from '@/store/fileStore';
+import { isDeliveryKeyDocument, isDeliveryWorkflowFile } from '@/utils/delivery';
 
 interface DocumentsPageProps {
   navigate: (route: AppRoute) => void;
@@ -85,6 +87,7 @@ const formatFileSize = (bytes: number): string => {
 export function DocumentsPage({ navigate }: DocumentsPageProps) {
   const { user } = useAuthStore();
   const { getUserAccessibleDocuments, searchDocuments } = useDocumentStore();
+  const { files } = useFileStore();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -94,15 +97,25 @@ export function DocumentsPage({ navigate }: DocumentsPageProps) {
   // Get documents based on user access
   const allDocuments = useMemo(() => {
     if (!user) return [];
-    return getUserAccessibleDocuments(user.id, user.role);
-  }, [user, getUserAccessibleDocuments]);
+    const accessible = getUserAccessibleDocuments(user.id, user.role);
+    if (user.role !== 'delivery_clerk') return accessible;
+    const deliveryFileIds = new Set(files.filter(isDeliveryWorkflowFile).map((file) => file.id));
+    return accessible.filter((document) =>
+      document.category === 'shipment' &&
+      !!document.relatedFileId &&
+      deliveryFileIds.has(document.relatedFileId) &&
+      isDeliveryKeyDocument(`${document.originalName} ${document.subCategory || ''}`)
+    );
+  }, [user, files, getUserAccessibleDocuments]);
 
   // Apply filters
   const filteredDocuments = useMemo(() => {
     let docs = allDocuments;
 
     if (searchQuery) {
-      docs = searchDocuments(searchQuery);
+      docs = user?.role === 'delivery_clerk'
+        ? docs.filter((doc) => `${doc.originalName} ${doc.description || ''}`.toLowerCase().includes(searchQuery.toLowerCase()))
+        : searchDocuments(searchQuery);
     }
 
     if (selectedCategory !== 'all') {
@@ -114,7 +127,7 @@ export function DocumentsPage({ navigate }: DocumentsPageProps) {
     }
 
     return docs;
-  }, [allDocuments, searchQuery, selectedCategory, selectedFileType, searchDocuments]);
+  }, [allDocuments, searchQuery, selectedCategory, selectedFileType, searchDocuments, user?.role]);
 
   // Get statistics
   const stats = useMemo(() => {
@@ -158,7 +171,7 @@ export function DocumentsPage({ navigate }: DocumentsPageProps) {
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Documents</h1>
           <p className="text-gray-500 mt-1">
-            Manage and search all your documents in one place
+            {user.role === 'delivery_clerk' ? 'View key shipment documents needed for delivery.' : 'Manage and search all your documents in one place.'}
           </p>
         </div>
         {['documentation_officer', 'administrator'].includes(user.role) && (

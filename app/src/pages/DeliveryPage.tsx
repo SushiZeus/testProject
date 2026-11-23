@@ -31,24 +31,9 @@ import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { deliveryInProgressStatuses, deliveryReadyStatuses, getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { mockUsers } from '@/data/mockData';
-
-const deliveryReadyStatuses: ShipmentFile['status'][] = [
-  'CARGO_CLEARED',
-  'OPERATIONS_DONE',
-  'MOVED_TO_DELIVERY',
-  'COMMERCIAL_APPROVED',
-];
-const deliveryInProgressStatuses: ShipmentFile['status'][] = [
-  'DRIVER_REQUESTED',
-  'DRIVER_ASSIGNED',
-  'DRIVER_COLLECTING_CARGO',
-  'CARGO_COLLECTED_FROM_ICD',
-  'CARGO_COLLECTED_FROM_AIRPORT',
-  'SHIPMENT_AT_WAREHOUSE',
-];
 
 interface DeliveryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -65,6 +50,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   const [selectedFile, setSelectedFile] = useState<ShipmentFile | null>(null);
   const [truckSizeDialogOpen, setTruckSizeDialogOpen] = useState(false);
   const [deliveryDetailsDialogOpen, setDeliveryDetailsDialogOpen] = useState(false);
+  const [deliveryNoteDialogOpen, setDeliveryNoteDialogOpen] = useState(false);
   const [deliveryDestination, setDeliveryDestination] = useState('');
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [deliveryScheduledAt, setDeliveryScheduledAt] = useState('');
@@ -73,10 +59,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
 
   // Keep every file from delivery handoff through final delivery in this queue.
   const deliveryFiles = files.filter((file: ShipmentFile) =>
-    deliveryReadyStatuses.includes(file.status) ||
-    deliveryInProgressStatuses.includes(file.status) ||
-    file.status === 'DELIVERED_TO_CLIENT' ||
-    file.status === 'COMPLETED'
+    isDeliveryWorkflowFile(file)
   );
 
   const filteredFiles = deliveryFiles.filter((file: ShipmentFile) => {
@@ -101,8 +84,13 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
     setDeliveryDestination(file.deliveryDestination || '');
     setDeliveryInstructions(file.deliveryInstructions || '');
     setDeliveryScheduledAt(file.deliveryScheduledAt ? new Date(file.deliveryScheduledAt).toISOString().slice(0, 16) : '');
-    setDeliveryNoteFile(null);
     setDeliveryDetailsDialogOpen(true);
+  };
+
+  const openDeliveryNoteDialog = (file: ShipmentFile) => {
+    setSelectedFile(file);
+    setDeliveryNoteFile(null);
+    setDeliveryNoteDialogOpen(true);
   };
 
   const saveDeliveryDetails = async () => {
@@ -110,39 +98,53 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
       toast.error('Enter the cargo delivery destination');
       return;
     }
-    if (!deliveryNoteFile && !selectedFile.deliveryNoteUrl) {
-      toast.error('Upload the delivery note before saving delivery details');
+    setSavingDeliveryDetails(true);
+    try {
+      updateFileStatus(selectedFile.id, selectedFile.status, user.id, {
+        deliveryDestination: deliveryDestination.trim(),
+        deliveryInstructions: deliveryInstructions.trim() || undefined,
+        deliveryScheduledAt: deliveryScheduledAt ? new Date(deliveryScheduledAt) : undefined,
+        deliveryDetailsUpdatedAt: new Date(),
+        deliveryDetailsUpdatedBy: user.id,
+      });
+      toast.success('Delivery arrangements saved to the shipment file');
+      setDeliveryDetailsDialogOpen(false);
+      setSelectedFile(null);
+    } catch (error) {
+      console.error('Could not save delivery arrangements:', error);
+      toast.error('Could not save the delivery arrangements. Please try again.');
+    } finally {
+      setSavingDeliveryDetails(false);
+    }
+  };
+
+  const saveDeliveryNote = async () => {
+    if (!selectedFile || !user || !deliveryNoteFile) {
+      toast.error('Select a delivery note file');
       return;
     }
     setSavingDeliveryDetails(true);
     try {
-      const uploadedNote = deliveryNoteFile ? await uploadDocument({
+      const uploadedNote = await uploadDocument({
         file: deliveryNoteFile,
         category: 'shipment',
         subCategory: 'delivery_note',
         description: `Delivery note for ${selectedFile.fileNumber}`,
         relatedFileId: selectedFile.id,
         visibility: 'public',
-      }, user.id) : undefined;
+      }, user.id);
       updateFileStatus(selectedFile.id, selectedFile.status, user.id, {
-        deliveryDestination: deliveryDestination.trim(),
-        deliveryInstructions: deliveryInstructions.trim() || undefined,
-        deliveryScheduledAt: deliveryScheduledAt ? new Date(deliveryScheduledAt) : undefined,
-        ...(uploadedNote ? {
-          deliveryNoteUrl: uploadedNote.fileUrl,
-          deliveryNoteName: uploadedNote.originalName,
-          deliveryNoteUploadedAt: uploadedNote.uploadedAt,
-          deliveryNoteUploadedBy: user.id,
-        } : {}),
-        deliveryDetailsUpdatedAt: new Date(),
-        deliveryDetailsUpdatedBy: user.id,
+        deliveryNoteUrl: uploadedNote.fileUrl,
+        deliveryNoteName: uploadedNote.originalName,
+        deliveryNoteUploadedAt: uploadedNote.uploadedAt,
+        deliveryNoteUploadedBy: user.id,
       });
-      toast.success('Delivery address and note saved to the shipment file');
-      setDeliveryDetailsDialogOpen(false);
+      toast.success(`Delivery note uploaded for ${selectedFile.fileNumber}`);
+      setDeliveryNoteDialogOpen(false);
       setSelectedFile(null);
       setDeliveryNoteFile(null);
     } catch (error) {
-      console.error('Could not save delivery note:', error);
+      console.error('Could not upload delivery note:', error);
       toast.error('Could not upload the delivery note. Please try again.');
     } finally {
       setSavingDeliveryDetails(false);
@@ -151,10 +153,10 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
 
   const handleTruckSizeSelect = (size: TruckSize) => {
     if (!selectedFile || !user) return;
-    if (!selectedFile.deliveryDestination?.trim() || !selectedFile.deliveryNoteUrl) {
+    if (!selectedFile.deliveryDestination?.trim()) {
       const file = selectedFile;
       setTruckSizeDialogOpen(false);
-      toast.error('Save the cargo delivery address and delivery note before requesting a truck');
+      toast.error('Save the cargo delivery address before requesting a truck');
       openDeliveryDetails(file);
       return;
     }
@@ -319,12 +321,12 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                             <p className="mt-1 max-w-xs truncate text-xs text-slate-500" title={file.deliveryDestination || 'Delivery address not recorded'}>{file.deliveryDestination || 'Address not recorded'}</p>
                             {file.deliveryScheduledAt && <p className="mt-1 text-xs text-slate-500">Scheduled {new Date(file.deliveryScheduledAt).toLocaleString()}</p>}
                             <p className={cn('mt-1 text-xs', file.deliveryNoteUrl ? 'text-emerald-700' : 'text-amber-700')}>
-                              Delivery note {file.deliveryNoteUrl ? 'uploaded' : 'required'}
+                              Delivery note {file.deliveryNoteUrl ? 'uploaded' : 'not uploaded'}
                             </p>
                           </td>
                           <td className="py-4 px-4">
-                            <Badge variant="secondary" className={cn('text-xs', statusColors[getShipmentDisplayStatus(file)])}>
-                              {getShipmentDisplayStatus(file).replace(/_/g, ' ')}
+                            <Badge variant="secondary" className={cn('text-xs', statusColors[getDeliveryDisplayStatus(file) as ShipmentFile['status']])}>
+                              {getDeliveryDisplayStatus(file)}
                             </Badge>
                           </td>
                           <td className="py-4 px-4">
@@ -338,20 +340,19 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                             <div className="flex items-center gap-2 flex-wrap">
                               {user?.role === 'delivery_clerk' && (
                                 <Button size="sm" variant="outline" onClick={() => openDeliveryDetails(file)}>
-                                  {file.deliveryDestination && file.deliveryNoteUrl ? 'Edit details' : 'Add details'}
+                                  {file.deliveryDestination ? 'Edit address' : 'Add address'}
                                 </Button>
                               )}
-                              {file.deliveryNoteUrl && (
-                                <Button size="sm" variant="outline" onClick={() => window.open(file.deliveryNoteUrl, '_blank')}>
-                                  <FileText className="mr-1 h-3 w-3" /> Delivery note
-                                </Button>
-                              )}
+                              {user?.role === 'delivery_clerk' && <Button size="sm" variant="outline" onClick={() => openDeliveryNoteDialog(file)}>
+                                <FileText className="mr-1 h-3 w-3" /> {file.deliveryNoteUrl ? 'Replace note' : 'Upload note'}
+                              </Button>}
+                              {file.deliveryNoteUrl && <Button size="sm" variant="ghost" onClick={() => window.open(file.deliveryNoteUrl, '_blank')}>View note</Button>}
                               <Button variant="ghost" size="sm" onClick={() => navigate('files/:id', { id: file.id })}>
                                 View
                               </Button>
 
                               {/* View Delivery Order Document (if available) */}
-                              {file.deliveryOrderDocumentUrl && (
+                              {user?.role !== 'delivery_clerk' && file.deliveryOrderDocumentUrl && (
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -463,16 +464,6 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
               <Input id="delivery-destination" value={deliveryDestination} onChange={(event) => setDeliveryDestination(event.target.value)} placeholder="Enter delivery address or destination" />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="delivery-note">Delivery note * (PDF, document, or photo)</Label>
-              {selectedFile?.deliveryNoteUrl && (
-                <a href={selectedFile.deliveryNoteUrl} target="_blank" rel="noreferrer" className="block text-sm text-blue-700 underline">
-                  View current delivery note{selectedFile.deliveryNoteName ? ` · ${selectedFile.deliveryNoteName}` : ''}
-                </a>
-              )}
-              <Input id="delivery-note" type="file" accept=".pdf,.doc,.docx,image/*" onChange={(event) => setDeliveryNoteFile(event.target.files?.[0] || null)} />
-              {!deliveryNoteFile && !selectedFile?.deliveryNoteUrl && <p className="text-xs text-amber-700">A delivery note is required for every shipment before requesting a driver.</p>}
-            </div>
-            <div className="space-y-2">
               <Label htmlFor="delivery-schedule">Scheduled delivery (optional)</Label>
               <Input id="delivery-schedule" type="datetime-local" value={deliveryScheduledAt} onChange={(event) => setDeliveryScheduledAt(event.target.value)} />
             </div>
@@ -484,6 +475,27 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeliveryDetailsDialogOpen(false)}>Cancel</Button>
             <Button onClick={saveDeliveryDetails} disabled={savingDeliveryDetails}>{savingDeliveryDetails ? 'Saving…' : 'Save Delivery Details'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deliveryNoteDialogOpen} onOpenChange={setDeliveryNoteDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{selectedFile?.deliveryNoteUrl ? 'Replace delivery note' : 'Upload delivery note'}</DialogTitle>
+            <DialogDescription>
+              {selectedFile && `Attach a delivery note to ${selectedFile.fileNumber}. This can be uploaded before or after delivery.`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            {selectedFile?.deliveryNoteUrl && <a href={selectedFile.deliveryNoteUrl} target="_blank" rel="noreferrer" className="block text-sm text-blue-700 underline">View current note{selectedFile.deliveryNoteName ? ` · ${selectedFile.deliveryNoteName}` : ''}</a>}
+            <Label htmlFor="standalone-delivery-note">Document or photo</Label>
+            <Input id="standalone-delivery-note" type="file" accept=".pdf,.doc,.docx,image/*" onChange={(event) => setDeliveryNoteFile(event.target.files?.[0] || null)} />
+            <p className="text-xs text-slate-500">Uploading a new file replaces the active delivery note. You can do this at any delivery stage.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDeliveryNoteDialogOpen(false)}>Cancel</Button>
+            <Button onClick={saveDeliveryNote} disabled={savingDeliveryDetails || !deliveryNoteFile}>{savingDeliveryDetails ? 'Uploading…' : 'Upload delivery note'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
