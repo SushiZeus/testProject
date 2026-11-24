@@ -31,7 +31,7 @@ function makePageContent(lines: string[], pageNumber: number, logoWidth: number,
   let y = 680;
   lines.forEach((line) => {
     if (!line) { y -= 8; return; }
-    const isTitle = line === 'CARGO VERIFICATION FORM';
+    const isTitle = line === 'CARGO VERIFICATION FORM' || line === 'DELIVERY NOTE';
     const isQuestion = /^\d+\./.test(line);
     const fontSize = isTitle ? 16 : isQuestion ? 11 : 10;
     const leading = isTitle ? 22 : isQuestion ? 18 : 14;
@@ -61,7 +61,7 @@ export async function createBrandedPdfFile(filename: string, lines: string[]): P
   const pages: string[][] = [[]];
   let y = 680;
   lines.forEach((line) => {
-    const isTitle = line === 'CARGO VERIFICATION FORM';
+    const isTitle = line === 'CARGO VERIFICATION FORM' || line === 'DELIVERY NOTE';
     const isQuestion = /^\d+\./.test(line);
     const maxChars = isTitle ? 58 : isQuestion ? 86 : 96;
     const rowHeight = isTitle ? 22 : isQuestion ? 24 : line ? 14 : 8;

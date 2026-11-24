@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
@@ -26,7 +27,7 @@ import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
 import { useDocumentStore } from '@/store/documentStore';
 import { useNotificationStore } from '@/store/notificationStore';
-import type { ShipmentFile, TruckSize } from '@/types';
+import type { DeliveryNoteFormData, ShipmentFile, TruckSize } from '@/types';
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -34,6 +35,66 @@ import { statusColors } from '@/utils/statusColors';
 import { deliveryInProgressStatuses, deliveryReadyStatuses, getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { mockUsers } from '@/data/mockData';
+import { createBrandedPdfFile } from '@/utils/createBrandedPdfFile';
+
+const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => ({
+  noteNumber: file.deliveryNoteForm?.noteNumber || `DN-${file.fileNumber}`,
+  dateOfDelivery: file.deliveryNoteForm?.dateOfDelivery || new Date().toISOString().slice(0, 10),
+  blAwbNumber: file.deliveryNoteForm?.blAwbNumber || file.blNumber || file.awbNumber || '',
+  companyDealer: file.deliveryNoteForm?.companyDealer || file.client?.name || '',
+  contactPerson: file.deliveryNoteForm?.contactPerson || '',
+  recipientPhone: file.deliveryNoteForm?.recipientPhone || file.client?.mobile || '',
+  deliveryAddress: file.deliveryNoteForm?.deliveryAddress || file.deliveryDestination || '',
+  items: Array.from({ length: 3 }, (_, index) => file.deliveryNoteForm?.items?.[index] || ({ description: index === 0 ? file.cargoDescription || '' : '', quantity: '', unitOfMeasure: '' })),
+  conditionGood: file.deliveryNoteForm?.conditionGood ?? false,
+  quantityConfirmed: file.deliveryNoteForm?.quantityConfirmed ?? false,
+  remarksDiscrepancies: file.deliveryNoteForm?.remarksDiscrepancies || '',
+  dispatchedFrom: file.deliveryNoteForm?.dispatchedFrom || '',
+  vehicleTransporter: file.deliveryNoteForm?.vehicleTransporter || '',
+  driverNamePhone: file.deliveryNoteForm?.driverNamePhone || '',
+  deliveredByName: file.deliveryNoteForm?.deliveredByName || '',
+  deliveredByTitle: file.deliveryNoteForm?.deliveredByTitle || '',
+  receivedByName: file.deliveryNoteForm?.receivedByName || '',
+  receivedByTitle: file.deliveryNoteForm?.receivedByTitle || '',
+  deliveredDate: file.deliveryNoteForm?.deliveredDate || '',
+  receivedDate: file.deliveryNoteForm?.receivedDate || '',
+});
+
+const deliveryNotePdfLines = (file: ShipmentFile, form: DeliveryNoteFormData) => [
+  'DELIVERY NOTE',
+  `GOODS DELIVERY AND RECEIPT   |   FILE NO: ${file.fileNumber}`,
+  '',
+  `DELIVERY NOTE NO.: ${form.noteNumber}     DATE OF DELIVERY: ${form.dateOfDelivery}`,
+  `BL / AWB NO.: ${form.blAwbNumber}`,
+  `DELIVERED TO - COMPANY / DEALER: ${form.companyDealer}`,
+  `CONTACT PERSON: ${form.contactPerson}     PHONE: ${form.recipientPhone}`,
+  `DELIVERY ADDRESS: ${form.deliveryAddress}`,
+  '',
+  'ITEMS DELIVERED',
+  'NO.  DESCRIPTION                         QUANTITY       UNIT OF MEASURE',
+  ...form.items.map((item, index) => `${index + 1}.   ${item.description || '________________'}     ${item.quantity || '________'}       ${item.unitOfMeasure || '________________'}`),
+  '',
+  'CONDITION ON DELIVERY',
+  `${form.conditionGood ? '[X]' : '[ ]'} All units delivered in good condition, with no visible damage`,
+  `${form.quantityConfirmed ? '[X]' : '[ ]'} Units delivered as per quantity stated above`,
+  `REMARKS / DISCREPANCIES: ${form.remarksDiscrepancies || 'None'}`,
+  '',
+  'DISPATCH DETAILS',
+  `DISPATCHED FROM: ${form.dispatchedFrom}`,
+  `VEHICLE / TRANSPORTER: ${form.vehicleTransporter}`,
+  `DRIVER NAME AND PHONE: ${form.driverNamePhone}`,
+  '',
+  'AUTHORISATION AND RECEIPT',
+  'DELIVERED BY - DOW ELEF',
+  `Name: ${form.deliveredByName}     Title: ${form.deliveredByTitle}`,
+  `Signature: ______________________________     Date: ${form.deliveredDate}`,
+  'Company stamp: __________________________',
+  '',
+  'RECEIVED BY - DEALER',
+  `Name: ${form.receivedByName}     Title: ${form.receivedByTitle}`,
+  `Signature: ______________________________     Date: ${form.receivedDate}`,
+  'Company stamp: __________________________',
+];
 
 interface DeliveryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -54,7 +115,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   const [deliveryDestination, setDeliveryDestination] = useState('');
   const [deliveryInstructions, setDeliveryInstructions] = useState('');
   const [deliveryScheduledAt, setDeliveryScheduledAt] = useState('');
-  const [deliveryNoteFile, setDeliveryNoteFile] = useState<File | null>(null);
+  const [deliveryNoteForm, setDeliveryNoteForm] = useState<DeliveryNoteFormData | null>(null);
   const [savingDeliveryDetails, setSavingDeliveryDetails] = useState(false);
 
   // Keep every file from delivery handoff through final delivery in this queue.
@@ -89,8 +150,24 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
 
   const openDeliveryNoteDialog = (file: ShipmentFile) => {
     setSelectedFile(file);
-    setDeliveryNoteFile(null);
+    setDeliveryNoteForm(createDeliveryNoteData(file));
     setDeliveryNoteDialogOpen(true);
+  };
+
+  const downloadDeliveryNote = async () => {
+    if (!selectedFile || !deliveryNoteForm) return;
+    try {
+      const pdf = await createBrandedPdfFile(`${deliveryNoteForm.noteNumber || selectedFile.fileNumber}-delivery-note.pdf`, deliveryNotePdfLines(selectedFile, deliveryNoteForm));
+      const url = URL.createObjectURL(pdf);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = pdf.name;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('Could not create delivery note PDF:', error);
+      toast.error('Could not generate the delivery note PDF. Please try again.');
+    }
   };
 
   const saveDeliveryDetails = async () => {
@@ -119,12 +196,13 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   };
 
   const saveDeliveryNote = async () => {
-    if (!selectedFile || !user || !deliveryNoteFile) {
-      toast.error('Select a delivery note file');
+    if (!selectedFile || !user || !deliveryNoteForm) {
+      toast.error('Complete the delivery note first');
       return;
     }
     setSavingDeliveryDetails(true);
     try {
+      const deliveryNoteFile = await createBrandedPdfFile(`${deliveryNoteForm.noteNumber || selectedFile.fileNumber}-delivery-note.pdf`, deliveryNotePdfLines(selectedFile, deliveryNoteForm));
       const uploadedNote = await uploadDocument({
         file: deliveryNoteFile,
         category: 'shipment',
@@ -138,11 +216,12 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
         deliveryNoteName: uploadedNote.originalName,
         deliveryNoteUploadedAt: uploadedNote.uploadedAt,
         deliveryNoteUploadedBy: user.id,
+        deliveryNoteForm,
       });
       toast.success(`Delivery note uploaded for ${selectedFile.fileNumber}`);
       setDeliveryNoteDialogOpen(false);
       setSelectedFile(null);
-      setDeliveryNoteFile(null);
+      setDeliveryNoteForm(null);
     } catch (error) {
       console.error('Could not upload delivery note:', error);
       toast.error('Could not upload the delivery note. Please try again.');
@@ -480,22 +559,60 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
       </Dialog>
 
       <Dialog open={deliveryNoteDialogOpen} onOpenChange={setDeliveryNoteDialogOpen}>
-        <DialogContent>
+        <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{selectedFile?.deliveryNoteUrl ? 'Replace delivery note' : 'Upload delivery note'}</DialogTitle>
+            <DialogTitle>Digital delivery note</DialogTitle>
             <DialogDescription>
-              {selectedFile && `Attach a delivery note to ${selectedFile.fileNumber}. This can be uploaded before or after delivery.`}
+              {selectedFile && `Complete, download, and attach the delivery receipt for ${selectedFile.fileNumber}. You can do this before or after delivery.`}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-3 py-2">
+          {deliveryNoteForm && <div className="space-y-5 py-2">
             {selectedFile?.deliveryNoteUrl && <a href={selectedFile.deliveryNoteUrl} target="_blank" rel="noreferrer" className="block text-sm text-blue-700 underline">View current note{selectedFile.deliveryNoteName ? ` · ${selectedFile.deliveryNoteName}` : ''}</a>}
-            <Label htmlFor="standalone-delivery-note">Document or photo</Label>
-            <Input id="standalone-delivery-note" type="file" accept=".pdf,.doc,.docx,image/*" onChange={(event) => setDeliveryNoteFile(event.target.files?.[0] || null)} />
-            <p className="text-xs text-slate-500">Uploading a new file replaces the active delivery note. You can do this at any delivery stage.</p>
-          </div>
+            <section className="space-y-3">
+              <h3 className="border-b pb-2 font-semibold text-[#2b318e]">Delivery details</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="space-y-1"><Label>Delivery note number</Label><Input value={deliveryNoteForm.noteNumber} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, noteNumber: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Date of delivery</Label><Input type="date" value={deliveryNoteForm.dateOfDelivery} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, dateOfDelivery: e.target.value })} /></div>
+                <div className="space-y-1"><Label>B/L or AWB number</Label><Input value={deliveryNoteForm.blAwbNumber} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, blAwbNumber: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Company / dealer</Label><Input value={deliveryNoteForm.companyDealer} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, companyDealer: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Contact person</Label><Input value={deliveryNoteForm.contactPerson} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, contactPerson: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Phone</Label><Input value={deliveryNoteForm.recipientPhone} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, recipientPhone: e.target.value })} /></div>
+                <div className="space-y-1 sm:col-span-2 lg:col-span-3"><Label>Delivery address</Label><Textarea rows={2} value={deliveryNoteForm.deliveryAddress} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveryAddress: e.target.value })} /></div>
+              </div>
+            </section>
+            <section className="space-y-3">
+              <h3 className="border-b pb-2 font-semibold text-[#2b318e]">Items delivered</h3>
+              {deliveryNoteForm.items.map((item, index) => <div key={index} className="grid gap-2 rounded-md border p-3 sm:grid-cols-[2fr_1fr_1fr]">
+                <div className="space-y-1"><Label>Item {index + 1} description</Label><Input value={item.description} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, items: deliveryNoteForm.items.map((row, rowIndex) => rowIndex === index ? { ...row, description: e.target.value } : row) })} /></div>
+                <div className="space-y-1"><Label>Quantity</Label><Input value={item.quantity} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, items: deliveryNoteForm.items.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: e.target.value } : row) })} /></div>
+                <div className="space-y-1"><Label>Unit of measure</Label><Input value={item.unitOfMeasure} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, items: deliveryNoteForm.items.map((row, rowIndex) => rowIndex === index ? { ...row, unitOfMeasure: e.target.value } : row) })} /></div>
+              </div>)}
+            </section>
+            <section className="space-y-3">
+              <h3 className="border-b pb-2 font-semibold text-[#2b318e]">Condition and dispatch</h3>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="flex items-center gap-2 text-sm"><Checkbox checked={deliveryNoteForm.conditionGood} onCheckedChange={(checked) => setDeliveryNoteForm({ ...deliveryNoteForm, conditionGood: checked === true })} />All units received in good condition, with no visible damage</label>
+                <label className="flex items-center gap-2 text-sm"><Checkbox checked={deliveryNoteForm.quantityConfirmed} onCheckedChange={(checked) => setDeliveryNoteForm({ ...deliveryNoteForm, quantityConfirmed: checked === true })} />Units received as per the quantity stated above</label>
+              </div>
+              <div className="space-y-1"><Label>Remarks / discrepancies</Label><Textarea rows={2} value={deliveryNoteForm.remarksDiscrepancies} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, remarksDiscrepancies: e.target.value })} /></div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div className="space-y-1"><Label>Dispatched from</Label><Input value={deliveryNoteForm.dispatchedFrom} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, dispatchedFrom: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Vehicle / transporter</Label><Input value={deliveryNoteForm.vehicleTransporter} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, vehicleTransporter: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Driver name and phone</Label><Input value={deliveryNoteForm.driverNamePhone} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, driverNamePhone: e.target.value })} /></div>
+              </div>
+            </section>
+            <section className="space-y-3">
+              <h3 className="border-b pb-2 font-semibold text-[#2b318e]">Authorisation and receipt</h3>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Delivered by — Dow Elef</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Delivered by name" placeholder="Name" value={deliveryNoteForm.deliveredByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByName: e.target.value })} /><Input aria-label="Delivered by title" placeholder="Title" value={deliveryNoteForm.deliveredByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByTitle: e.target.value })} /><Input aria-label="Delivery signature date" type="date" value={deliveryNoteForm.deliveredDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
+                <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Received by — Dealer</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Received by name" placeholder="Name" value={deliveryNoteForm.receivedByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByName: e.target.value })} /><Input aria-label="Received by title" placeholder="Title" value={deliveryNoteForm.receivedByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByTitle: e.target.value })} /><Input aria-label="Receipt date" type="date" value={deliveryNoteForm.receivedDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
+              </div>
+            </section>
+          </div>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeliveryNoteDialogOpen(false)}>Cancel</Button>
-            <Button onClick={saveDeliveryNote} disabled={savingDeliveryDetails || !deliveryNoteFile}>{savingDeliveryDetails ? 'Uploading…' : 'Upload delivery note'}</Button>
+            <Button variant="outline" onClick={downloadDeliveryNote} disabled={!deliveryNoteForm}>Download PDF</Button>
+            <Button onClick={saveDeliveryNote} disabled={savingDeliveryDetails || !deliveryNoteForm}>{savingDeliveryDetails ? 'Uploading…' : 'Upload note'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

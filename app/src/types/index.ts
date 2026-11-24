@@ -469,6 +469,7 @@ export interface ShipmentFile {
   deliveryNoteName?: string;
   deliveryNoteUploadedAt?: Date;
   deliveryNoteUploadedBy?: string;
+  deliveryNoteForm?: DeliveryNoteFormData;
   deliveryDetailsUpdatedAt?: Date;
   deliveryDetailsUpdatedBy?: string;
   requestedTruckSize?: TruckSize; // SMALL or BIG truck size requested by delivery clerk
@@ -506,6 +507,29 @@ export interface ShipmentFile {
 
 // Cargo Verification Form Interface
 export type VerificationAnswer = 'YES' | 'NO' | '';
+
+export interface DeliveryNoteFormData {
+  noteNumber: string;
+  dateOfDelivery: string;
+  blAwbNumber: string;
+  companyDealer: string;
+  contactPerson: string;
+  recipientPhone: string;
+  deliveryAddress: string;
+  items: Array<{ description: string; quantity: string; unitOfMeasure: string }>;
+  conditionGood: boolean;
+  quantityConfirmed: boolean;
+  remarksDiscrepancies: string;
+  dispatchedFrom: string;
+  vehicleTransporter: string;
+  driverNamePhone: string;
+  deliveredByName: string;
+  deliveredByTitle: string;
+  receivedByName: string;
+  receivedByTitle: string;
+  deliveredDate: string;
+  receivedDate: string;
+}
 
 export interface CargoVerificationForm {
   // Header fields
