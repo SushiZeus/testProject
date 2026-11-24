@@ -238,9 +238,11 @@ function makeDeliveryNotePage(file: ShipmentFile, form: DeliveryNoteFormData, lo
 
   const dispatchSectionY = conditionSectionY - 101;
   section(dispatchSectionY, 'Dispatch details');
-  field(left, dispatchSectionY - 23, 169, 38, 'Dispatched from', form.dispatchedFrom);
-  field(left + 177, dispatchSectionY - 23, 169, 38, 'Vehicle / transporter', form.vehicleTransporter);
-  field(left + 354, dispatchSectionY - 23, 169, 38, 'Driver name and phone', form.driverNamePhone);
+  const dispatchFieldTop = dispatchSectionY - 23;
+  field(left, dispatchFieldTop, 123, 38, 'Dispatched from', form.dispatchedFrom);
+  field(left + 132, dispatchFieldTop, 123, 38, 'Truck number', form.truckNumber);
+  field(left + 264, dispatchFieldTop, 123, 38, 'Driver name', form.driverName);
+  field(left + 396, dispatchFieldTop, 127, 38, 'Driver phone', form.driverPhone);
 
   const signatureSectionY = dispatchSectionY - 77;
   section(signatureSectionY, 'Authorisation and receipt');
@@ -260,7 +262,7 @@ function makeDeliveryNotePage(file: ShipmentFile, form: DeliveryNoteFormData, lo
   };
   const signatureCardTop = signatureSectionY - 24;
   signatureCard(left, signatureCardTop, 'DISPATCHED BY - DOW ELEF', form.deliveredByName, form.deliveredByTitle, form.dispatchedByMobile, form.deliveredDate);
-  signatureCard(left + 270, signatureCardTop, 'RECEIVED BY - DEALER', form.receivedByName, form.receivedByTitle, form.receivedByMobile, form.receivedDate);
+  signatureCard(left + 270, signatureCardTop, 'RECEIVED BY - CLIENT', form.receivedByName, form.receivedByTitle, form.receivedByMobile, form.receivedDate);
 
   commands.push(`${orange} RG 1.5 w ${left} 66 m ${right} 66 l S`);
   addPdfText(commands, left, 50, 'DOW ELEF INTERNATIONAL (T) LTD  |  DELIVERY NOTE', 7, navy, true);

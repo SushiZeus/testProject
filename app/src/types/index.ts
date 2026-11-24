@@ -521,8 +521,13 @@ export interface DeliveryNoteFormData {
   quantityConfirmed: boolean;
   remarksDiscrepancies: string;
   dispatchedFrom: string;
-  vehicleTransporter: string;
-  driverNamePhone: string;
+  truckNumber: string;
+  driverName: string;
+  driverPhone: string;
+  /** @deprecated Previous combined delivery-note fields retained for stored-record migration. */
+  vehicleTransporter?: string;
+  /** @deprecated Previous combined delivery-note fields retained for stored-record migration. */
+  driverNamePhone?: string;
   deliveredByName: string;
   deliveredByTitle: string;
   dispatchedByMobile: string;

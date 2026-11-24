@@ -37,7 +37,9 @@ import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { mockUsers } from '@/data/mockData';
 import { createDeliveryNotePdfFile } from '@/utils/createBrandedPdfFile';
 
-const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => ({
+const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => {
+  const savedForm = file.deliveryNoteForm as (DeliveryNoteFormData & { vehicleTransporter?: string; driverNamePhone?: string }) | undefined;
+  return ({
   noteNumber: file.deliveryNoteForm?.noteNumber || `DN-${file.fileNumber}`,
   dateOfDelivery: file.deliveryNoteForm?.dateOfDelivery || new Date().toISOString().slice(0, 10),
   blAwbNumber: file.deliveryNoteForm?.blAwbNumber || file.blNumber || file.awbNumber || '',
@@ -50,17 +52,19 @@ const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => ({
   quantityConfirmed: file.deliveryNoteForm?.quantityConfirmed ?? false,
   remarksDiscrepancies: file.deliveryNoteForm?.remarksDiscrepancies || '',
   dispatchedFrom: file.deliveryNoteForm?.dispatchedFrom || '',
-  vehicleTransporter: file.deliveryNoteForm?.vehicleTransporter || '',
-  driverNamePhone: file.deliveryNoteForm?.driverNamePhone || '',
-  deliveredByName: file.deliveryNoteForm?.deliveredByName || '',
-  deliveredByTitle: file.deliveryNoteForm?.deliveredByTitle || '',
-  dispatchedByMobile: file.deliveryNoteForm?.dispatchedByMobile || '',
-  receivedByName: file.deliveryNoteForm?.receivedByName || '',
-  receivedByTitle: file.deliveryNoteForm?.receivedByTitle || '',
-  receivedByMobile: file.deliveryNoteForm?.receivedByMobile || '',
-  deliveredDate: file.deliveryNoteForm?.deliveredDate || '',
-  receivedDate: file.deliveryNoteForm?.receivedDate || '',
-});
+  truckNumber: savedForm?.truckNumber || savedForm?.vehicleTransporter || '',
+  driverName: savedForm?.driverName || savedForm?.driverNamePhone || '',
+  driverPhone: savedForm?.driverPhone || '',
+  deliveredByName: savedForm?.deliveredByName || '',
+  deliveredByTitle: savedForm?.deliveredByTitle || '',
+  dispatchedByMobile: savedForm?.dispatchedByMobile || '',
+  receivedByName: savedForm?.receivedByName || '',
+  receivedByTitle: savedForm?.receivedByTitle || '',
+  receivedByMobile: savedForm?.receivedByMobile || '',
+  deliveredDate: savedForm?.deliveredDate || '',
+  receivedDate: savedForm?.receivedDate || '',
+  });
+};
 
 interface DeliveryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -563,17 +567,18 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                 <label className="flex items-center gap-2 text-sm"><Checkbox checked={deliveryNoteForm.quantityConfirmed} onCheckedChange={(checked) => setDeliveryNoteForm({ ...deliveryNoteForm, quantityConfirmed: checked === true })} />Units received as per the quantity stated above</label>
               </div>
               <div className="space-y-1"><Label>Remarks / discrepancies</Label><Textarea rows={2} value={deliveryNoteForm.remarksDiscrepancies} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, remarksDiscrepancies: e.target.value })} /></div>
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1"><Label>Dispatched from</Label><Input value={deliveryNoteForm.dispatchedFrom} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, dispatchedFrom: e.target.value })} /></div>
-                <div className="space-y-1"><Label>Vehicle / transporter</Label><Input value={deliveryNoteForm.vehicleTransporter} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, vehicleTransporter: e.target.value })} /></div>
-                <div className="space-y-1"><Label>Driver name and phone</Label><Input value={deliveryNoteForm.driverNamePhone} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, driverNamePhone: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Truck number</Label><Input value={deliveryNoteForm.truckNumber} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, truckNumber: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Driver name</Label><Input value={deliveryNoteForm.driverName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, driverName: e.target.value })} /></div>
+                <div className="space-y-1"><Label>Driver phone</Label><Input type="tel" value={deliveryNoteForm.driverPhone} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, driverPhone: e.target.value })} /></div>
               </div>
             </section>
             <section className="space-y-3">
               <h3 className="border-b pb-2 font-semibold text-[#2b318e]">Authorisation and receipt</h3>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Dispatched by — Dow Elef</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Dispatched by name" placeholder="Name" value={deliveryNoteForm.deliveredByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByName: e.target.value })} /><Input aria-label="Dispatched by title" placeholder="Title" value={deliveryNoteForm.deliveredByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByTitle: e.target.value })} /><Input aria-label="Dispatched by mobile" type="tel" placeholder="Mobile number" value={deliveryNoteForm.dispatchedByMobile} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, dispatchedByMobile: e.target.value })} /><Input aria-label="Dispatch signature date" type="date" value={deliveryNoteForm.deliveredDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
-                <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Received by — Dealer</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Received by name" placeholder="Name" value={deliveryNoteForm.receivedByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByName: e.target.value })} /><Input aria-label="Received by title" placeholder="Title" value={deliveryNoteForm.receivedByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByTitle: e.target.value })} /><Input aria-label="Received by mobile" type="tel" placeholder="Mobile number" value={deliveryNoteForm.receivedByMobile} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByMobile: e.target.value })} /><Input aria-label="Receipt date" type="date" value={deliveryNoteForm.receivedDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
+                <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Received by — Client</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Received by name" placeholder="Name" value={deliveryNoteForm.receivedByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByName: e.target.value })} /><Input aria-label="Received by title" placeholder="Title" value={deliveryNoteForm.receivedByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByTitle: e.target.value })} /><Input aria-label="Received by mobile" type="tel" placeholder="Mobile number" value={deliveryNoteForm.receivedByMobile} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByMobile: e.target.value })} /><Input aria-label="Receipt date" type="date" value={deliveryNoteForm.receivedDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
               </div>
             </section>
           </div>}
