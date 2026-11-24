@@ -4,7 +4,7 @@
 
 ### **LOCALHOST ADDRESS:**
 ```
-http://localhost:5173/
+http://127.0.0.1:5179/
 ```
 
 **Status:** ✅ LIVE AND RUNNING
@@ -16,7 +16,7 @@ http://localhost:5173/
 ### 1. Access the Application
 Open your browser and navigate to:
 ```
-http://localhost:5173/
+http://127.0.0.1:5179/
 ```
 
 ### 2. Login with Test Account
@@ -265,7 +265,7 @@ npm run preview
 
 ### Local Development:
 ```
-http://localhost:5173/
+http://127.0.0.1:5179/
 ```
 
 ### Production Deployment:
@@ -309,8 +309,8 @@ npm run preview -- --host
 ## 📞 Support
 
 ### For Technical Issues:
-- Check server status: http://localhost:5173/
-- Restart server: `cd app && npm run preview`
+- Check server status: http://127.0.0.1:5179/
+- Restart server: `cd app && npm run dev`
 - Rebuild: `cd app && npm run build`
 
 ### For Feature Questions:
@@ -375,7 +375,7 @@ The DOW ELEF Shipment Management System is fully deployed and ready for use.
 
 ### **Start Now:**
 ```
-http://localhost:5173/
+http://127.0.0.1:5179/
 ```
 
 **Login with any of the 27 accounts and explore the system!**
