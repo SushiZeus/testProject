@@ -423,7 +423,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                                 </Button>
                               )}
                               {user?.role === 'delivery_clerk' && <Button size="sm" variant="outline" onClick={() => openDeliveryNoteDialog(file)}>
-                                <FileText className="mr-1 h-3 w-3" /> {file.deliveryNoteUrl ? 'Replace note' : 'Upload note'}
+                                <FileText className="mr-1 h-3 w-3" /> {file.deliveryNoteUrl ? 'Edit delivery note' : 'Delivery note'}
                               </Button>}
                               {file.deliveryNoteUrl && <Button size="sm" variant="ghost" onClick={() => window.open(file.deliveryNoteUrl, '_blank')}>View note</Button>}
                               <Button variant="ghost" size="sm" onClick={() => navigate('files/:id', { id: file.id })}>
@@ -612,7 +612,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeliveryNoteDialogOpen(false)}>Cancel</Button>
             <Button variant="outline" onClick={downloadDeliveryNote} disabled={!deliveryNoteForm}>Download PDF</Button>
-            <Button onClick={saveDeliveryNote} disabled={savingDeliveryDetails || !deliveryNoteForm}>{savingDeliveryDetails ? 'Uploading…' : 'Upload note'}</Button>
+            <Button onClick={saveDeliveryNote} disabled={savingDeliveryDetails || !deliveryNoteForm}>{savingDeliveryDetails ? 'Uploading…' : 'Upload delivery note'}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
