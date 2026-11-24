@@ -35,7 +35,7 @@ import { statusColors } from '@/utils/statusColors';
 import { deliveryInProgressStatuses, deliveryReadyStatuses, getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { mockUsers } from '@/data/mockData';
-import { createBrandedPdfFile } from '@/utils/createBrandedPdfFile';
+import { createDeliveryNotePdfFile } from '@/utils/createBrandedPdfFile';
 
 const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => ({
   noteNumber: file.deliveryNoteForm?.noteNumber || `DN-${file.fileNumber}`,
@@ -59,42 +59,6 @@ const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => ({
   deliveredDate: file.deliveryNoteForm?.deliveredDate || '',
   receivedDate: file.deliveryNoteForm?.receivedDate || '',
 });
-
-const deliveryNotePdfLines = (file: ShipmentFile, form: DeliveryNoteFormData) => [
-  'DELIVERY NOTE',
-  `GOODS DELIVERY AND RECEIPT   |   FILE NO: ${file.fileNumber}`,
-  '',
-  `DELIVERY NOTE NO.: ${form.noteNumber}     DATE OF DELIVERY: ${form.dateOfDelivery}`,
-  `BL / AWB NO.: ${form.blAwbNumber}`,
-  `DELIVERED TO - COMPANY / DEALER: ${form.companyDealer}`,
-  `CONTACT PERSON: ${form.contactPerson}     PHONE: ${form.recipientPhone}`,
-  `DELIVERY ADDRESS: ${form.deliveryAddress}`,
-  '',
-  'ITEMS DELIVERED',
-  'NO.  DESCRIPTION                         QUANTITY       UNIT OF MEASURE',
-  ...form.items.map((item, index) => `${index + 1}.   ${item.description || '________________'}     ${item.quantity || '________'}       ${item.unitOfMeasure || '________________'}`),
-  '',
-  'CONDITION ON DELIVERY',
-  `${form.conditionGood ? '[X]' : '[ ]'} All units delivered in good condition, with no visible damage`,
-  `${form.quantityConfirmed ? '[X]' : '[ ]'} Units delivered as per quantity stated above`,
-  `REMARKS / DISCREPANCIES: ${form.remarksDiscrepancies || 'None'}`,
-  '',
-  'DISPATCH DETAILS',
-  `DISPATCHED FROM: ${form.dispatchedFrom}`,
-  `VEHICLE / TRANSPORTER: ${form.vehicleTransporter}`,
-  `DRIVER NAME AND PHONE: ${form.driverNamePhone}`,
-  '',
-  'AUTHORISATION AND RECEIPT',
-  'DELIVERED BY - DOW ELEF',
-  `Name: ${form.deliveredByName}     Title: ${form.deliveredByTitle}`,
-  `Signature: ______________________________     Date: ${form.deliveredDate}`,
-  'Company stamp: __________________________',
-  '',
-  'RECEIVED BY - DEALER',
-  `Name: ${form.receivedByName}     Title: ${form.receivedByTitle}`,
-  `Signature: ______________________________     Date: ${form.receivedDate}`,
-  'Company stamp: __________________________',
-];
 
 interface DeliveryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -157,7 +121,8 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   const downloadDeliveryNote = async () => {
     if (!selectedFile || !deliveryNoteForm) return;
     try {
-      const pdf = await createBrandedPdfFile(`${deliveryNoteForm.noteNumber || selectedFile.fileNumber}-delivery-note.pdf`, deliveryNotePdfLines(selectedFile, deliveryNoteForm));
+      const safeNoteNumber = (deliveryNoteForm.noteNumber || selectedFile.fileNumber).replace(/[\\/:*?"<>|]/g, '-');
+      const pdf = await createDeliveryNotePdfFile(`${safeNoteNumber}-delivery-note.pdf`, selectedFile, deliveryNoteForm);
       const url = URL.createObjectURL(pdf);
       const link = document.createElement('a');
       link.href = url;
@@ -202,7 +167,8 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
     }
     setSavingDeliveryDetails(true);
     try {
-      const deliveryNoteFile = await createBrandedPdfFile(`${deliveryNoteForm.noteNumber || selectedFile.fileNumber}-delivery-note.pdf`, deliveryNotePdfLines(selectedFile, deliveryNoteForm));
+      const safeNoteNumber = (deliveryNoteForm.noteNumber || selectedFile.fileNumber).replace(/[\\/:*?"<>|]/g, '-');
+      const deliveryNoteFile = await createDeliveryNotePdfFile(`${safeNoteNumber}-delivery-note.pdf`, selectedFile, deliveryNoteForm);
       const uploadedNote = await uploadDocument({
         file: deliveryNoteFile,
         category: 'shipment',
@@ -604,7 +570,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
             <section className="space-y-3">
               <h3 className="border-b pb-2 font-semibold text-[#2b318e]">Authorisation and receipt</h3>
               <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Delivered by — Dow Elef</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Delivered by name" placeholder="Name" value={deliveryNoteForm.deliveredByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByName: e.target.value })} /><Input aria-label="Delivered by title" placeholder="Title" value={deliveryNoteForm.deliveredByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByTitle: e.target.value })} /><Input aria-label="Delivery signature date" type="date" value={deliveryNoteForm.deliveredDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
+                <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Dispatched by — Dow Elef</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Dispatched by name" placeholder="Name" value={deliveryNoteForm.deliveredByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByName: e.target.value })} /><Input aria-label="Dispatched by title" placeholder="Title" value={deliveryNoteForm.deliveredByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredByTitle: e.target.value })} /><Input aria-label="Dispatch signature date" type="date" value={deliveryNoteForm.deliveredDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, deliveredDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
                 <div className="space-y-2 rounded-md border p-3"><p className="font-medium">Received by — Dealer</p><div className="grid gap-2 sm:grid-cols-2"><Input aria-label="Received by name" placeholder="Name" value={deliveryNoteForm.receivedByName} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByName: e.target.value })} /><Input aria-label="Received by title" placeholder="Title" value={deliveryNoteForm.receivedByTitle} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedByTitle: e.target.value })} /><Input aria-label="Receipt date" type="date" value={deliveryNoteForm.receivedDate} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, receivedDate: e.target.value })} /></div><p className="text-xs text-slate-500">Signature and company stamp can be added to the downloaded copy.</p></div>
               </div>
             </section>
