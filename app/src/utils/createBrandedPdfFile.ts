@@ -196,29 +196,35 @@ function makeDeliveryNotePage(file: ShipmentFile, form: DeliveryNoteFormData, lo
   section(574, 'Items delivered');
 
   const tableTop = 551;
+  const itemRowHeight = 30;
   const colX = [left, left + 34, left + 319, left + 399, right];
   addPdfRect(commands, left, tableTop - 22, contentWidth, 22, pdfColor(255, 241, 230));
   addPdfText(commands, colX[0] + 7, tableTop - 15, 'NO.', 7, navy, true);
   addPdfText(commands, colX[1] + 7, tableTop - 15, 'DESCRIPTION', 7, navy, true);
   addPdfText(commands, colX[2] + 7, tableTop - 15, 'QUANTITY', 7, navy, true);
   addPdfText(commands, colX[3] + 7, tableTop - 15, 'UNIT OF MEASURE', 7, navy, true);
-  const items = Array.from({ length: 3 }, (_, index) => form.items?.[index] || { description: '', quantity: '', unitOfMeasure: '' });
+  const items = (form.items || []).filter((item) =>
+    item.description.trim() || item.quantity.trim() || item.unitOfMeasure.trim()
+  );
   items.forEach((item, index) => {
-    const rowTop = tableTop - 22 - index * 30;
-    const rowBottom = rowTop - 30;
-    if (index % 2 === 0) addPdfRect(commands, left, rowBottom, contentWidth, 30, paleBlue);
+    const rowTop = tableTop - 22 - index * itemRowHeight;
+    const rowBottom = rowTop - itemRowHeight;
+    if (index % 2 === 0) addPdfRect(commands, left, rowBottom, contentWidth, itemRowHeight, paleBlue);
     commands.push(`${lineColor} RG 0.55 w ${left} ${rowBottom} m ${right} ${rowBottom} l S`);
     commands.push(`${lineColor} RG 0.55 w ${colX[1]} ${rowBottom} m ${colX[1]} ${rowTop} l S`);
     commands.push(`${lineColor} RG 0.55 w ${colX[2]} ${rowBottom} m ${colX[2]} ${rowTop} l S`);
     commands.push(`${lineColor} RG 0.55 w ${colX[3]} ${rowBottom} m ${colX[3]} ${rowTop} l S`);
     addPdfText(commands, colX[0] + 10, rowTop - 18, String(index + 1), 8, navy, true);
-    wrapPdfValue(item.description, 48).slice(0, 2).forEach((line, lineIndex) => addPdfText(commands, colX[1] + 7, rowTop - 12 - lineIndex * 10, line, 7.5));
-    addPdfText(commands, colX[2] + 7, rowTop - 18, item.quantity || '—', 8);
-    wrapPdfValue(item.unitOfMeasure, 20).slice(0, 2).forEach((line, lineIndex) => addPdfText(commands, colX[3] + 7, rowTop - 12 - lineIndex * 10, line, 7.5));
+    if (item.description.trim()) wrapPdfValue(item.description, 48).slice(0, 2).forEach((line, lineIndex) => addPdfText(commands, colX[1] + 7, rowTop - 12 - lineIndex * 10, line, 7.5));
+    if (item.quantity.trim()) addPdfText(commands, colX[2] + 7, rowTop - 18, item.quantity, 8);
+    if (item.unitOfMeasure.trim()) wrapPdfValue(item.unitOfMeasure, 20).slice(0, 2).forEach((line, lineIndex) => addPdfText(commands, colX[3] + 7, rowTop - 12 - lineIndex * 10, line, 7.5));
   });
-  commands.push(`${lineColor} RG 0.65 w ${left} ${tableTop - 112} ${contentWidth} 112 re S`);
+  const tableBottom = tableTop - 22 - items.length * itemRowHeight;
+  const tableHeight = tableTop - tableBottom;
+  commands.push(`${lineColor} RG 0.65 w ${left} ${tableBottom} ${contentWidth} ${tableHeight} re S`);
 
-  section(423, 'Condition on delivery');
+  const conditionSectionY = tableBottom - 16;
+  section(conditionSectionY, 'Condition on delivery');
   const checkbox = (y: number, checked: boolean, label: string) => {
     addPdfRect(commands, left + 3, y - 2, 10, 10, '1 1 1', orange);
     if (checked) {
@@ -226,32 +232,35 @@ function makeDeliveryNotePage(file: ShipmentFile, form: DeliveryNoteFormData, lo
     }
     addPdfText(commands, left + 21, y, label, 8.5, pdfColor(43, 46, 56));
   };
-  checkbox(395, form.conditionGood, 'All units delivered in good condition, with no visible damage');
-  checkbox(378, form.quantityConfirmed, 'Units delivered as per quantity stated above');
-  field(left, 368, contentWidth, 36, 'Remarks / discrepancies', form.remarksDiscrepancies || 'None');
+  checkbox(conditionSectionY - 28, form.conditionGood, 'All units delivered in good condition, with no visible damage');
+  checkbox(conditionSectionY - 45, form.quantityConfirmed, 'Units delivered as per quantity stated above');
+  field(left, conditionSectionY - 55, contentWidth, 36, 'Remarks / discrepancies', form.remarksDiscrepancies || 'None');
 
-  section(322, 'Dispatch details');
-  field(left, 299, 169, 38, 'Dispatched from', form.dispatchedFrom);
-  field(left + 177, 299, 169, 38, 'Vehicle / transporter', form.vehicleTransporter);
-  field(left + 354, 299, 169, 38, 'Driver name and phone', form.driverNamePhone);
+  const dispatchSectionY = conditionSectionY - 101;
+  section(dispatchSectionY, 'Dispatch details');
+  field(left, dispatchSectionY - 23, 169, 38, 'Dispatched from', form.dispatchedFrom);
+  field(left + 177, dispatchSectionY - 23, 169, 38, 'Vehicle / transporter', form.vehicleTransporter);
+  field(left + 354, dispatchSectionY - 23, 169, 38, 'Driver name and phone', form.driverNamePhone);
 
-  section(245, 'Authorisation and receipt');
-  const signatureCard = (x: number, title: string, name: string, role: string, date: string) => {
+  const signatureSectionY = dispatchSectionY - 77;
+  section(signatureSectionY, 'Authorisation and receipt');
+  const signatureCard = (x: number, top: number, title: string, name: string, role: string, mobile: string, date: string) => {
     const width = 253;
-    const top = 221;
-    const bottom = 82;
+    const bottom = top - 139;
     addPdfRect(commands, x, bottom, width, top - bottom, '1 1 1', lineColor);
     addPdfRect(commands, x, top - 24, width, 24, pdfColor(255, 241, 230));
     addPdfText(commands, x + 9, top - 16, title, 8, navy, true);
     addPdfText(commands, x + 9, top - 39, `Name: ${name || '________________________________'}`, 8, pdfColor(35, 38, 48));
     addPdfText(commands, x + 9, top - 56, `Title: ${role || '________________________________'}`, 8, pdfColor(35, 38, 48));
-    commands.push(`${lineColor} RG 0.65 w ${x + 9} ${top - 81} m ${x + width - 9} ${top - 81} l S`);
-    addPdfText(commands, x + 9, top - 94, 'SIGNATURE', 6.5, gray, true);
-    addPdfText(commands, x + 9, top - 112, `Date: ${date || '________________'}`, 8, pdfColor(35, 38, 48));
+    addPdfText(commands, x + 9, top - 73, `Mobile: ${mobile || '________________________'}`, 8, pdfColor(35, 38, 48));
+    commands.push(`${lineColor} RG 0.65 w ${x + 9} ${top - 91} m ${x + width - 9} ${top - 91} l S`);
+    addPdfText(commands, x + 9, top - 103, 'SIGNATURE', 6.5, gray, true);
+    addPdfText(commands, x + 9, top - 120, `Date: ${date || '________________'}`, 8, pdfColor(35, 38, 48));
     addPdfText(commands, x + 9, bottom + 8, 'COMPANY STAMP', 6.5, gray, true);
   };
-  signatureCard(left, 'DISPATCHED BY - DOW ELEF', form.deliveredByName, form.deliveredByTitle, form.deliveredDate);
-  signatureCard(left + 270, 'RECEIVED BY - DEALER', form.receivedByName, form.receivedByTitle, form.receivedDate);
+  const signatureCardTop = signatureSectionY - 24;
+  signatureCard(left, signatureCardTop, 'DISPATCHED BY - DOW ELEF', form.deliveredByName, form.deliveredByTitle, form.dispatchedByMobile, form.deliveredDate);
+  signatureCard(left + 270, signatureCardTop, 'RECEIVED BY - DEALER', form.receivedByName, form.receivedByTitle, form.receivedByMobile, form.receivedDate);
 
   commands.push(`${orange} RG 1.5 w ${left} 66 m ${right} 66 l S`);
   addPdfText(commands, left, 50, 'DOW ELEF INTERNATIONAL (T) LTD  |  DELIVERY NOTE', 7, navy, true);

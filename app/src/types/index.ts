@@ -525,8 +525,10 @@ export interface DeliveryNoteFormData {
   driverNamePhone: string;
   deliveredByName: string;
   deliveredByTitle: string;
+  dispatchedByMobile: string;
   receivedByName: string;
   receivedByTitle: string;
+  receivedByMobile: string;
   deliveredDate: string;
   receivedDate: string;
 }
