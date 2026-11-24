@@ -234,7 +234,7 @@ function makeDeliveryNotePage(file: ShipmentFile, form: DeliveryNoteFormData, lo
   };
   checkbox(conditionSectionY - 28, form.conditionGood, 'All units delivered in good condition, with no visible damage');
   checkbox(conditionSectionY - 45, form.quantityConfirmed, 'Units delivered as per quantity stated above');
-  field(left, conditionSectionY - 55, contentWidth, 36, 'Remarks / discrepancies', form.remarksDiscrepancies || 'None');
+  field(left, conditionSectionY - 55, contentWidth, 36, 'Remarks', form.remarksDiscrepancies || 'None');
 
   const dispatchSectionY = conditionSectionY - 101;
   section(dispatchSectionY, 'Dispatch details');

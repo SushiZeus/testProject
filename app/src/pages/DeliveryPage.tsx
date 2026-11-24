@@ -566,7 +566,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                 <label className="flex items-center gap-2 text-sm"><Checkbox checked={deliveryNoteForm.conditionGood} onCheckedChange={(checked) => setDeliveryNoteForm({ ...deliveryNoteForm, conditionGood: checked === true })} />All units received in good condition, with no visible damage</label>
                 <label className="flex items-center gap-2 text-sm"><Checkbox checked={deliveryNoteForm.quantityConfirmed} onCheckedChange={(checked) => setDeliveryNoteForm({ ...deliveryNoteForm, quantityConfirmed: checked === true })} />Units received as per the quantity stated above</label>
               </div>
-              <div className="space-y-1"><Label>Remarks / discrepancies</Label><Textarea rows={2} value={deliveryNoteForm.remarksDiscrepancies} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, remarksDiscrepancies: e.target.value })} /></div>
+              <div className="space-y-1"><Label>Remarks</Label><Textarea rows={2} value={deliveryNoteForm.remarksDiscrepancies} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, remarksDiscrepancies: e.target.value })} /></div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="space-y-1"><Label>Dispatched from</Label><Input value={deliveryNoteForm.dispatchedFrom} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, dispatchedFrom: e.target.value })} /></div>
                 <div className="space-y-1"><Label>Truck number</Label><Input value={deliveryNoteForm.truckNumber} onChange={(e) => setDeliveryNoteForm({ ...deliveryNoteForm, truckNumber: e.target.value })} /></div>
