@@ -1992,9 +1992,18 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
               By accepting this file, you acknowledge that you will be responsible for:
             </p>
             <ul className="list-disc list-inside mt-2 text-sm text-gray-600 space-y-1">
-              <li>Processing permits and required documentation</li>
-              <li>Coordinating with shipping lines</li>
-              <li>Arranging cargo collection and delivery</li>
+              {selectedFile?.transportMode === 'AIR' ? (
+                <>
+                  <li>Coordinating with the Permits Clerk on required permits</li>
+                  <li>Following up until the cargo clearance process is complete</li>
+                </>
+              ) : (
+                <>
+                  <li>Processing permits and required documentation</li>
+                  <li>Coordinating with shipping lines</li>
+                  <li>Arranging cargo collection and delivery</li>
+                </>
+              )}
             </ul>
           </div>
 

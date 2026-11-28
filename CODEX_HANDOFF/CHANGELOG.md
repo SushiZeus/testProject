@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-28 · Air file acknowledgement
+
+- Changed the Air shipment Accept File acknowledgement to assign the Operations Clerk coordination with the Permits Clerk and follow up through completion of cargo clearance. Kept the existing wording for other transport modes.
+- Saved the supplied screenshot in `CODEX_HANDOFF/incoming/` and registered it as the reference.
+- Verification: TypeScript project check and `git diff --check` passed. Local source only; no external deployment.
+
 ## 2026-11-20 · Optional Port/Swissport attachments and verification form updates
 
 - Made charge amounts the required Port Charges and Swissport Charges fields; the supporting photo/document attachment is optional. Kept payer selection, finance/cashier requests, payment panels, and waiting statuses available for amount-only requests across Operations, File Details, and Dashboard.
