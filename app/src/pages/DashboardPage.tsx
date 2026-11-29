@@ -1022,6 +1022,18 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     ];
     actionFiles.forEach((file) => {
       if (user.role === 'shipping_line_clerk' && file.transportMode !== 'SEA') return;
+      if (user.role === 'operation_clerk' && file.assignedOperationClerkId === user.id && !file.additionalChargesDecision) {
+        tasks.push({
+          id: `additional-charge-decision-${file.id}`,
+          title: `Additional charges · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: 'Select each applicable charge or mark no additional charges.',
+          status: 'PENDING OPERATIONS CLERK',
+          route: 'files/:id',
+          createdAt: file.updatedAt,
+        });
+      }
       if (user.role === 'finance_manager' || user.role === 'cashier') {
         (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
           const status = permit.paymentFlow?.status || 'OFFICE_PENDING_FINANCE';
@@ -1131,6 +1143,38 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           status: flow.status.replace(/_/g, ' '),
           route: 'files/:id',
           createdAt: file.updatedAt,
+        });
+      });
+
+      (file.additionalCharges || []).forEach((charge) => {
+        const flow = charge.paymentFlow;
+        if (!flow?.status) return;
+        const assignedContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
+        const assignedStage =
+          (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
+          (user.role === 'operations_manager' && flow.status === 'OFFICE_PENDING_OPERATIONS') ||
+          (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
+          (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
+          (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(flow.status)) ||
+          (user.role === 'operation_clerk' && file.assignedOperationClerkId === user.id && flow.status === 'PAID' && !flow.operationsPaymentConfirmedAt);
+        if (!assignedStage) return;
+        const title = charge.type.replaceAll('_', ' ');
+        tasks.push({
+          id: `additional-charge-${charge.id}`,
+          title: `${title} · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: flow.status === 'PENDING_CONTACT_PERSON' ? 'Select who will pay this charge'
+            : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Attach payment proof and mark paid'
+              : flow.status === 'PAID' ? 'Review payment proof and select Payments Confirmed'
+                : flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager review'
+                  : flow.status === 'OFFICE_PENDING_COO' ? 'COO review'
+                    : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Finance payment decision'
+                      : flow.status === 'OFFICE_ON_QUEUE' ? (user.role === 'cashier' ? 'Queued · awaiting Finance Manager release' : 'Finance Manager payment decision')
+                        : 'Cashier payment confirmation',
+          status: flow.status.replace(/_/g, ' '),
+          route: 'files/:id',
+          createdAt: flow.requestedAt || file.updatedAt,
         });
       });
 

@@ -39,6 +39,8 @@ type ShipmentStatusFields = Pick<
   | 'doChargesPaidAt'
   | 'portChargesPayment'
   | 'swissportChargesPayment'
+  | 'additionalCharges'
+  | 'additionalChargesDecision'
   | 'deliveryOrderChargesPayment'
   | 'deliveryOrderApplicationPayment'
 >;
@@ -50,9 +52,7 @@ export const hasSwissportChargesRequest = (file: Pick<ShipmentFile, 'swissportCh
   !!file.swissportChargesUrl || (typeof file.swissportChargesAmount === 'number' && file.swissportChargesAmount > 0);
 
 export const isSwissportChargesPaid = (file: Pick<ShipmentFile, 'swissportChargesPaidAt' | 'swissportChargesPayment'>) =>
-  !!file.swissportChargesPaidAt || file.swissportChargesPayment?.status === 'PAID' ||
-  !!file.swissportChargesPayment?.clientPaidAt || !!file.swissportChargesPayment?.financePaidAt ||
-  !!file.swissportChargesPayment?.cashierPaidAt;
+  !!file.swissportChargesPaidAt || !!file.swissportChargesPayment?.operationsPaymentConfirmedAt;
 
 /** Returns the highest-priority outstanding clearance milestone for display. */
 export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus {
@@ -160,6 +160,10 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     return stages[status] || status.replaceAll('_', ' ');
   };
   const addChargePaymentStatus = (title: string, status?: string) => {
+    if (status === 'PAID') {
+      addStatus(`${title} · PENDING OPERATIONS CLERK CONFIRMATION`);
+      return;
+    }
     const stage = chargePaymentStage(status);
     if (stage) addStatus(`${title} · ${stage}`);
   };
@@ -189,9 +193,9 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
 
   if (file.releaseOrderUrl) addStatus('RELEASE_ORDER_UPLOADED');
   if (file.transportMode === 'SEA' && file.deliveryOrderDocumentUrl) addStatus('DELIVERY_ORDER_UPLOADED');
-  if (file.portChargesPayment?.status === 'PAID' || file.portChargesPaidAt) addStatus('PORT_CHARGES_PAID');
-  if (file.deliveryOrderApplicationPayment?.status === 'PAID' || file.doPaymentRequestPaidAt) addStatus('DELIVERY_ORDER_PAYMENT_PAID');
-  if (file.deliveryOrderChargesPayment?.status === 'PAID' || file.doChargesPaidAt) addStatus('DELIVERY_ORDER_CHARGES_PAID');
+  if (file.portChargesPaidAt || file.portChargesPayment?.operationsPaymentConfirmedAt) addStatus('PORT_CHARGES_PAID');
+  if (file.doPaymentRequestPaidAt || file.deliveryOrderApplicationPayment?.operationsPaymentConfirmedAt) addStatus('DELIVERY_ORDER_PAYMENT_PAID');
+  if (file.doChargesPaidAt || file.deliveryOrderChargesPayment?.operationsPaymentConfirmedAt) addStatus('DELIVERY_ORDER_CHARGES_PAID');
 
   if (file.transportMode === 'SEA' && hasPortChargesRequest(file) && !file.portChargesPaidAt && file.status !== 'PORT_CHARGES_PAID') {
     addStatus('WAITING_FOR_PORT_CHARGES_PAYMENT');
@@ -201,6 +205,14 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   }
   if (file.transportMode === 'AIR' && isSwissportChargesPaid(file) && !isDeliveryWorkflowFile(file)) addStatus('SWISSPORT_CHARGES_PAID');
   if (file.transportMode === 'AIR' && isSwissportChargesPaid(file)) addStatus('SWISSPORT_CHARGES_PAID');
+  addChargePaymentStatus('PORT CHARGES', file.portChargesPaidAt || file.portChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.portChargesPayment?.status);
+  addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPaidAt || file.swissportChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.swissportChargesPayment?.status);
+  addChargePaymentStatus('DELIVERY ORDER CHARGES', file.doChargesPaidAt || file.deliveryOrderChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.deliveryOrderChargesPayment?.status);
+  for (const charge of file.additionalCharges || []) {
+    const title = charge.type.replaceAll('_', ' ');
+    if (charge.paymentFlow?.operationsPaymentConfirmedAt) addStatus(`${title} · PAID`);
+    else addChargePaymentStatus(title, charge.paymentFlow?.status);
+  }
   if (file.transportMode === 'SEA') {
     if (file.releaseOrderUrl && !file.deliveryOrderDocumentUrl) addStatus('WAITING_FOR_DELIVERY_ORDER');
     if (file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING') addStatus('WAITING_FOR_DO_PAYMENT');
@@ -230,7 +242,8 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
     if (next) actions.push(`${title}: waiting for ${next}.`);
   };
   const chargeAction = (title: string, status?: string) => {
-    const next = status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
+    const next = status === 'PAID' ? 'assigned Operations Clerk payment confirmation'
+      : status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
       : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person attaches payment proof and marks paid'
       : status === 'REJECTED' ? 'Contact Person request resubmission after rejection'
       : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
@@ -244,11 +257,12 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
 
   declarationAction('Tax', file.taxPaymentFlow?.status);
   declarationAction('Wharfage', file.wharfagePaymentFlow?.status);
-  chargeAction('Port charges', file.portChargesPayment?.status);
+  chargeAction('Port charges', file.portChargesPaidAt || file.portChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.portChargesPayment?.status);
   if (!isSwissportChargesPaid(file)) chargeAction('Swissport charges', file.swissportChargesPayment?.status);
+  (file.additionalCharges || []).forEach((charge) => chargeAction(charge.type.replaceAll('_', ' '), charge.paymentFlow?.operationsPaymentConfirmedAt ? undefined : charge.paymentFlow?.status));
   if (file.transportMode === 'SEA') {
-    chargeAction('Delivery Order charges', file.deliveryOrderChargesPayment?.status);
-    chargeAction('Delivery Order payment', file.deliveryOrderApplicationPayment?.status);
+    chargeAction('Delivery Order charges', file.doChargesPaidAt || file.deliveryOrderChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.deliveryOrderChargesPayment?.status);
+    chargeAction('Delivery Order payment', file.doPaymentRequestPaidAt || file.deliveryOrderApplicationPayment?.operationsPaymentConfirmedAt ? undefined : file.deliveryOrderApplicationPayment?.status);
   }
 
   if (actions.length) return actions;

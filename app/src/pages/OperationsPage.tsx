@@ -50,6 +50,7 @@ import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
 import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest, isSwissportChargesPaid } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
+import { AdditionalChargesPanel } from '@/components/AdditionalChargesPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 import { hasPermitWorkflow, permitsAlreadyCompleted, permitsReadyToProceed } from '@/utils/permitWorkflow';
 import { createBrandedPdfFile } from '@/utils/createBrandedPdfFile';
@@ -264,10 +265,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     return name.includes('delivery order') && !/(invoice|charge|payment|proof|drop.?off)/.test(name);
   });
   const canUploadPortCharges = (file: ShipmentFile) => hasReleaseOrder(file) && hasDeliveryOrder(file);
-  const canUploadAirReleaseOrder = (file: ShipmentFile) => file.transportMode !== 'AIR' || (!!file.taxPaymentConfirmed && isSwissportChargesPaid(file));
+  const canUploadAirReleaseOrder = (file: ShipmentFile) => file.transportMode !== 'AIR' || (!!file.taxPaymentConfirmed && (
+    (file.additionalChargesDecision === 'NO_ADDITIONAL_CHARGES' && !hasSwissportChargesRequest(file)) ||
+    (file.additionalChargesDecision === 'ADDITIONAL_CHARGES' && !file.additionalCharges?.some((charge) => charge.type === 'SWISSPORT') && !hasSwissportChargesRequest(file)) ||
+    isSwissportChargesPaid(file) || !!file.additionalCharges?.some((charge) => charge.type === 'SWISSPORT' && !!charge.paymentFlow?.operationsPaymentConfirmedAt)
+  ));
   const airReleaseOrderBlockReason = (file: ShipmentFile) =>
     !file.taxPaymentConfirmed ? 'Waiting for taxes to be paid' :
-    !isSwissportChargesPaid(file) ? 'Waiting for Swissport charges to be paid' :
+    !canUploadAirReleaseOrder(file) ? 'Waiting for selected Swissport charges to be paid and confirmed' :
     'Upload Release Order';
   const hasPortChargesRequestData = (file: ShipmentFile) => hasPortChargesRequest(file) || file.documents.some((document) => {
     const name = document.documentName.toLowerCase();
@@ -282,22 +287,41 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   const canConfirmShipmentChargePayment = (file: ShipmentFile) =>
     user?.role === 'finance_manager' || user?.role === 'cashier' || user?.role === 'operations_manager' ||
     (user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id);
+  const legacyAdditionalChargesComplete = (file: ShipmentFile) =>
+    (!hasPortChargesRequest(file) || !!file.portChargesPaidAt || !!file.portChargesPayment?.operationsPaymentConfirmedAt) &&
+    (!hasSwissportChargesRequest(file) || isSwissportChargesPaid(file));
+  const additionalChargeSelectionComplete = (file: ShipmentFile) => {
+    if (file.additionalChargesDecision === 'NO_ADDITIONAL_CHARGES') return legacyAdditionalChargesComplete(file);
+    if (file.additionalChargesDecision !== 'ADDITIONAL_CHARGES') return false;
+    const hasLegacyCharge = hasPortChargesRequest(file) || hasSwissportChargesRequest(file);
+    return (!!file.additionalCharges?.length || hasLegacyCharge) &&
+      (file.additionalCharges || []).every((charge) => !!charge.paymentFlow?.operationsPaymentConfirmedAt) &&
+      legacyAdditionalChargesComplete(file);
+  };
+  const airSwissportComplete = (file: ShipmentFile) => {
+    if (file.additionalChargesDecision === 'NO_ADDITIONAL_CHARGES') return !hasSwissportChargesRequest(file) || isSwissportChargesPaid(file);
+    if (file.additionalChargesDecision === 'ADDITIONAL_CHARGES') {
+      const selectedSwissport = file.additionalCharges?.some((charge) => charge.type === 'SWISSPORT');
+      return selectedSwissport ? file.additionalCharges?.some((charge) => charge.type === 'SWISSPORT' && !!charge.paymentFlow?.operationsPaymentConfirmedAt) : !hasSwissportChargesRequest(file) || isSwissportChargesPaid(file);
+    }
+    return hasSwissportChargesRequest(file) && isSwissportChargesPaid(file);
+  };
   const canMarkAirOperationsDone = (file: ShipmentFile) =>
-    hasReleaseOrder(file) && hasSwissportChargesRequest(file) && isSwissportChargesPaid(file) &&
-    hasCargoVerification(file) &&
-    permitsAreComplete(file);
+    additionalChargeSelectionComplete(file) && hasReleaseOrder(file) && airSwissportComplete(file) &&
+    hasCargoVerification(file) && permitsAreComplete(file);
   const canMarkSeaOperationsDone = (file: ShipmentFile) =>
-    hasReleaseOrder(file) && hasDeliveryOrder(file) && hasCargoVerification(file) && permitsAreComplete(file);
+    additionalChargeSelectionComplete(file) && hasReleaseOrder(file) && hasDeliveryOrder(file) && hasCargoVerification(file) && permitsAreComplete(file);
   const seaOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
+    !additionalChargeSelectionComplete(file) ? 'Record additional charges or select no additional charges' :
     !hasReleaseOrder(file) ? 'Upload Release Order first' :
     !hasDeliveryOrder(file) ? 'WAITING FOR DELIVERY ORDER' :
     !hasCargoVerification(file) ? 'Complete the cargo verification form first' :
     'Select to mark operations completed';
   const airOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
-    !hasSwissportChargesRequest(file) ? 'Enter Swissport charges first' :
-    !isSwissportChargesPaid(file) ? 'Waiting for Swissport charges payment' :
+    !additionalChargeSelectionComplete(file) ? 'Record additional charges or select no additional charges' :
+    !airSwissportComplete(file) ? 'Waiting for selected Swissport charges to be paid and confirmed' :
     !hasReleaseOrder(file) ? 'Upload Release Order first' :
     !hasCargoVerification(file) ? 'Complete the cargo verification form first' :
     'Select to mark operations completed';
@@ -1622,6 +1646,8 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
                               {file.transportMode === 'SEA' && hasPortChargesRequestData(file) && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
                               {file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
+                              {file.transportMode === 'SEA' && (file.doChargesAmount != null || !!file.deliveryOrderChargesPayment?.status) && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER" invoiceUrl={file.doChargesInvoiceUrl} amount={file.doChargesAmount} currency={file.doChargesCurrency} />}
+                              <AdditionalChargesPanel file={file} />
                               {canConfirmShipmentChargePayment(file) && file.transportMode === 'AIR' && isSwissportChargesPaid(file) && (
                                 <Button size="sm" disabled className="bg-green-600 text-white opacity-100">
                                   <CheckCircle className="w-3 h-3 mr-1" /> SWISSPORT PAID

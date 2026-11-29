@@ -25,7 +25,8 @@ export type UserCategory = 'clerk' | 'manager' | 'customer';
 
 // Shipment Types
 export type ShipmentType = 'IMPORT' | 'EXPORT' | 'TRANSSHIPMENT' | 'TRANSIT' | 'RE-EXPORT' | 'POST ENTRY';
-export type ShipmentChargeType = 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION';
+export type ShipmentChargeType = 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION' | 'CUSTOMS_WAREHOUSE_RENT' | 'DEMURRAGE';
+export type AdditionalChargeDecision = 'ADDITIONAL_CHARGES' | 'NO_ADDITIONAL_CHARGES';
 export type ShipmentChargePayer = 'CLIENT' | 'OFFICE';
 export type FundingSource = 'BANK' | 'CASH';
 export type ShipmentChargePaymentStatus =
@@ -62,6 +63,17 @@ export interface ShipmentChargePaymentFlow {
   cashierPaymentProofUrl?: string;
   cashierPaidBy?: string;
   cashierPaidAt?: Date;
+  operationsPaymentConfirmedBy?: string;
+  operationsPaymentConfirmedAt?: Date;
+}
+
+export interface ShipmentAdditionalCharge {
+  id: string;
+  type: Extract<ShipmentChargeType, 'PORT' | 'SWISSPORT' | 'CUSTOMS_WAREHOUSE_RENT' | 'DEMURRAGE'>;
+  amount?: number;
+  currency?: string;
+  invoiceUrl?: string;
+  paymentFlow?: ShipmentChargePaymentFlow;
 }
 
 export type DeclarationPaymentStatus =
@@ -482,6 +494,8 @@ export interface ShipmentFile {
   swissportChargesPayment?: ShipmentChargePaymentFlow;
   swissportChargesAmount?: number;
   swissportChargesCurrency?: string;
+  additionalChargesDecision?: AdditionalChargeDecision;
+  additionalCharges?: ShipmentAdditionalCharge[];
   operationsDoneAt?: Date; // NEW: When operations are complete (after port charges paid for SEA)
   
   // Commercial / Quotation fields

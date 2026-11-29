@@ -15,7 +15,7 @@ export interface SharedClientPayment {
   file_number: string;
   client_id: string;
   contact_person_id: string;
-  charge_type: 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION';
+  charge_type: 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION' | 'CUSTOMS_WAREHOUSE_RENT' | 'DEMURRAGE';
   amount: number;
   paid_at: string;
   proofUrl: string;
@@ -187,33 +187,43 @@ export function applySharedClientPayments(payments: SharedClientPayment[]) {
   const files = state.files.map((file) => {
     let next = file;
     for (const payment of payments) {
-      const config = sharedChargeFields[payment.charge_type];
-      if (!config || file.fileNumber !== payment.file_number || file.clientId !== payment.client_id ||
-          Number(file[config.amount]) !== payment.amount) continue;
+      const config = payment.charge_type in sharedChargeFields
+        ? sharedChargeFields[payment.charge_type as keyof typeof sharedChargeFields]
+        : undefined;
+      if (file.fileNumber !== payment.file_number || file.clientId !== payment.client_id) continue;
+      if (!config) {
+        const charge = next.additionalCharges?.find((item) => item.type === payment.charge_type && item.amount === payment.amount);
+        if (!charge) continue;
+        if (charge.paymentFlow?.status === 'PAID' && charge.paymentFlow.clientPaymentProofUrl === payment.proofUrl) continue;
+        next = {
+          ...next,
+          additionalCharges: next.additionalCharges?.map((item) => item.id === charge.id ? {
+            ...item,
+            paymentFlow: { ...item.paymentFlow, payer: 'CLIENT', status: 'PAID', amount: payment.amount, clientPaidAt: new Date(payment.paid_at), clientPaymentProofUrl: payment.proofUrl },
+          } : item),
+          updatedAt: new Date(),
+        };
+        changed = true;
+        if (!state.activityLogs.some((log) => log.id === `shared-${payment.id}`)) addedLogs.push({
+          id: `shared-${payment.id}`, fileId: file.id, userId: payment.contact_person_id,
+          action: 'WORKFLOW_UPDATED', description: `${payment.charge_type.replaceAll('_', ' ')} client payment reported; proof shared with file users`,
+          createdAt: new Date(payment.paid_at),
+        });
+        continue;
+      }
+      if (Number(file[config.amount]) !== payment.amount) continue;
       const flow = next[config.flow] || {};
-      if (flow.status === 'PAID' && flow.clientPaymentProofUrl === payment.proofUrl && next[config.paidAt]) continue;
-      const status = payment.charge_type === 'SWISSPORT' &&
-          ['WAITING_FOR_SWISSPORT_CHARGES_PAYMENT', 'WAITING_FOR_SWISSPORT_PAYMENTS'].includes(next.status)
-        ? 'SWISSPORT_CHARGES_PAID'
-        : payment.charge_type === 'PORT' && ['WAITING_FOR_PORT_CHARGES_PAYMENT', 'WAITING_FOR_PORT_PAYMENT'].includes(next.status)
-          ? 'PORT_CHARGES_PAID'
-          : payment.charge_type === 'DELIVERY_ORDER_APPLICATION' && next.status === 'WAITING_FOR_DO_PAYMENT'
-            ? 'DELIVERY_ORDER_PAYMENTS_DONE'
-            : next.status;
+      if (flow.status === 'PAID' && flow.clientPaymentProofUrl === payment.proofUrl) continue;
       next = {
         ...next,
-        status: status as FileStatus,
         [config.flow]: { ...flow, payer: 'CLIENT', status: 'PAID', clientPaidAt: new Date(payment.paid_at), clientPaymentProofUrl: payment.proofUrl },
-        [config.paidAt]: new Date(payment.paid_at),
-        ...(payment.charge_type === 'DELIVERY_ORDER' ? { doChargesPaid: true } : {}),
-        ...(payment.charge_type === 'DELIVERY_ORDER_APPLICATION' ? { doPaymentRequestStatus: 'PAID', deliveryOrderPaymentsDoneAt: new Date(payment.paid_at) } : {}),
         updatedAt: new Date(),
       } as ShipmentFile;
       changed = true;
       if (flow.status !== 'PAID' && !state.activityLogs.some((log) => log.id === `shared-${payment.id}`)) {
         addedLogs.push({
           id: `shared-${payment.id}`, fileId: file.id, userId: payment.contact_person_id,
-          action: 'WORKFLOW_UPDATED', description: `${config.label} client payment confirmed; proof shared with file users`,
+          action: 'WORKFLOW_UPDATED', description: `${config.label} client payment reported; waiting for Operations Clerk confirmation`,
           createdAt: new Date(payment.paid_at),
         });
       }
@@ -236,7 +246,7 @@ export async function syncSharedClientPayments(user: { id: string }) {
     const known = new Set(payments.map((payment) => `${payment.file_number}:${payment.client_id}:${payment.charge_type}`));
     for (const file of state.files) {
       if (file.contactPersonId !== user.id) continue;
-      for (const chargeType of Object.keys(sharedChargeFields) as SharedClientPayment['charge_type'][]) {
+      for (const chargeType of Object.keys(sharedChargeFields) as (keyof typeof sharedChargeFields)[]) {
         const config = sharedChargeFields[chargeType];
         const flow = file[config.flow];
         const key = `${file.fileNumber}:${file.clientId}:${chargeType}`;

@@ -157,7 +157,7 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
         const body = await readBody(req, 15_000_000);
         const user = safeUser(actor);
         const chargeType = String(body.chargeType || '');
-        if (!['PORT', 'SWISSPORT', 'DELIVERY_ORDER', 'DELIVERY_ORDER_APPLICATION'].includes(chargeType) ||
+        if (!['PORT', 'SWISSPORT', 'DELIVERY_ORDER', 'DELIVERY_ORDER_APPLICATION', 'CUSTOMS_WAREHOUSE_RENT', 'DEMURRAGE'].includes(chargeType) ||
             !['contact_person', 'documentation_officer', 'declarant'].includes(actor.role) ||
             user.id !== body.contactPersonId ||
             (actor.role === 'contact_person' && user.clientId !== body.clientId) ||

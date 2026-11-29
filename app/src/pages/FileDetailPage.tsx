@@ -49,6 +49,7 @@ import { statusColors } from '@/utils/statusColors';
 import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, getShipmentPendingActions, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { getFileProgress } from '@/utils/fileProgress';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
+import { AdditionalChargesPanel } from '@/components/AdditionalChargesPanel';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 import { getDeliveryDisplayStatus, isDeliveryKeyDocument } from '@/utils/delivery';
@@ -412,7 +413,9 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
         {file.transportMode === 'SEA' && file.wharfageDocumentUrl && <DeclarationPaymentPanel file={file} kind="WHARFAGE" />}
         {file.transportMode === 'SEA' && hasPortChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
         {file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
+        {file.transportMode === 'SEA' && (file.doChargesAmount != null || !!file.deliveryOrderChargesPayment?.status) && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER" invoiceUrl={file.doChargesInvoiceUrl} amount={file.doChargesAmount} currency={file.doChargesCurrency} />}
         {file.transportMode === 'SEA' && file.doPaymentRequestInvoiceUrl && <ShipmentChargePaymentPanel file={file} chargeType="DELIVERY_ORDER_APPLICATION" invoiceUrl={file.doPaymentRequestInvoiceUrl} amount={file.doPaymentRequestAmount} currency={file.doPaymentRequestCurrency} />}
+        <AdditionalChargesPanel file={file} />
       </div>}
 
       {!isDeliveryClerk && (file.proformaInvoiceValue != null || file.clientInvoiceAmount != null) && (

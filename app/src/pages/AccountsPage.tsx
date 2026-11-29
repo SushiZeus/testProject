@@ -17,9 +17,6 @@ import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { formatShipmentStatus } from '@/utils/shipmentStatus';
-import { PaymentSourceField } from '@/components/PaymentSourceField';
-import { recordTreasuryEntry } from '@/store/treasuryStore';
-import type { FundingSource } from '@/types';
 
 interface Props { navigate: (route: AppRoute, params?: Record<string, string>) => void }
 type ChargeRow = { title: string; amount: number; currency: string; status: string; paidAt?: Date; paidBy?: string; isOfficeCost: boolean };
@@ -29,7 +26,9 @@ const todayLocal = () => {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
 const sameDay = (value: Date | string | undefined, date: string) => value ? new Date(value).toLocaleDateString('en-CA') === date : false;
-const chargeStatus = (flow?: ShipmentChargePaymentFlow) => flow?.status ? flow.status.replaceAll('_', ' ') : 'PAYER NOT SELECTED';
+const chargeStatus = (flow?: ShipmentChargePaymentFlow) => flow?.operationsPaymentConfirmedAt ? 'PAID'
+  : flow?.status === 'PAID' ? 'PENDING OPERATIONS CLERK CONFIRMATION'
+    : flow?.status ? flow.status.replaceAll('_', ' ') : 'PAYER NOT SELECTED';
 
 export function AccountsPage({ navigate }: Props) {
   const { user } = useAuthStore();
@@ -47,7 +46,6 @@ export function AccountsPage({ navigate }: Props) {
   const [cashDate, setCashDate] = useState(todayLocal());
   const [openingBalance, setOpeningBalance] = useState('');
   const [activeTab, setActiveTab] = useState('accounts');
-  const [quickPaymentSource, setQuickPaymentSource] = useState<FundingSource | ''>('');
 
   const isAccountsClerk = user?.role === 'accounts_clerk';
   const isCashier = user?.role === 'cashier';
@@ -70,32 +68,6 @@ export function AccountsPage({ navigate }: Props) {
     ['Delivery Order Payment', 'deliveryOrderApplicationPayment', shipment.deliveryOrderApplicationPayment],
   ] as const).filter(([, , flow]) => flow?.payer === 'OFFICE' && flow.status === 'OFFICE_READY_FOR_CASHIER').map(([title, flowKey, flow]) => ({ shipment, title, flowKey, flow })));
 
-  const confirmChargePayment = (shipment: ShipmentFile, title: string, flowKey: string, flow: ShipmentChargePaymentFlow) => {
-    if (!user || user.role !== 'cashier' || flow.status !== 'OFFICE_READY_FOR_CASHIER') return;
-    if (!quickPaymentSource) return toast.error('Select bank or cash before confirming payment');
-    const charge = flowKey === 'portChargesPayment' ? { amount: shipment.portChargesAmount, currency: shipment.portChargesCurrency, key: 'PORT' }
-      : flowKey === 'swissportChargesPayment' ? { amount: shipment.swissportChargesAmount, currency: shipment.swissportChargesCurrency, key: 'SWISSPORT' }
-        : flowKey === 'deliveryOrderApplicationPayment' ? { amount: shipment.doPaymentRequestAmount, currency: shipment.doPaymentRequestCurrency, key: 'DELIVERY_ORDER_APPLICATION' }
-          : { amount: shipment.doChargesAmount, currency: shipment.doChargesCurrency, key: 'DELIVERY_ORDER' };
-    try {
-      recordTreasuryEntry({ sourceKey: `charge:${shipment.id}:${charge.key}`, source: quickPaymentSource, direction: 'OUT', amount: charge.amount || 0, currency: charge.currency || 'TZS', description: `${title} · ${shipment.fileNumber}`, fileId: shipment.id, recordedBy: user.id });
-    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not record payment'); return; }
-    const now = new Date();
-    const paidFlow = { ...flow, status: 'PAID' as const, paymentSource: quickPaymentSource, cashierPaidBy: user.id, cashierPaidAt: now };
-    const status = flowKey === 'portChargesPayment' ? 'PORT_CHARGES_PAID'
-      : flowKey === 'swissportChargesPayment' ? 'SWISSPORT_CHARGES_PAID'
-        : flowKey === 'deliveryOrderApplicationPayment' ? 'DELIVERY_ORDER_PAYMENTS_DONE' : shipment.status;
-    const paymentFields: Partial<ShipmentFile> = {
-      [flowKey]: paidFlow,
-      ...(flowKey === 'portChargesPayment' ? { portChargesPaidAt: now } : {}),
-      ...(flowKey === 'swissportChargesPayment' ? { swissportChargesPaidAt: now } : {}),
-      ...(flowKey === 'deliveryOrderChargesPayment' ? { doChargesPaid: true, doChargesPaidAt: now, doChargesPaidBy: user.id } : {}),
-      ...(flowKey === 'deliveryOrderApplicationPayment' ? { doPaymentRequestStatus: 'PAID', doPaymentRequestPaidAt: now, deliveryOrderPaymentsDoneAt: now } : {}),
-    };
-    updateFileStatus(shipment.id, status as ShipmentFile['status'], user.id, paymentFields);
-    toast.success(`${title} payment confirmed`);
-  };
-
   useEffect(() => {
     if (!selectedFileId && visibleFiles.length) setSelectedFileId(visibleFiles[0].id);
   }, [selectedFileId, visibleFiles]);
@@ -109,13 +81,14 @@ export function AccountsPage({ navigate }: Props) {
     const rows: ChargeRow[] = [];
     const add = (title: string, amount: number | undefined, currency: string | undefined, flow: ShipmentChargePaymentFlow | undefined, paidAt?: Date, paidBy?: string) => {
       if (amount == null && !flow?.status) return;
-      const paid = flow?.status === 'PAID' || !!paidAt;
+      const paid = !!flow?.operationsPaymentConfirmedAt || !!paidAt;
       rows.push({ title, amount: amount || 0, currency: currency || 'TZS', status: chargeStatus(flow), paidAt: paidAt || flow?.cashierPaidAt || flow?.financePaidAt || flow?.clientPaidAt, paidBy: paidBy || flow?.cashierPaidBy || flow?.financePaidBy, isOfficeCost: paid && flow?.payer === 'OFFICE' });
     };
     add('Port Charges', file.portChargesAmount, file.portChargesCurrency, file.portChargesPayment, file.portChargesPayment?.financePaidAt || file.portChargesPayment?.clientPaidAt);
     add('Swissport Charges', file.swissportChargesAmount, file.swissportChargesCurrency, file.swissportChargesPayment, file.swissportChargesPayment?.financePaidAt || file.swissportChargesPayment?.clientPaidAt);
     add('Delivery Order Charges', file.doChargesAmount, file.doChargesCurrency, file.deliveryOrderChargesPayment, file.doChargesPaidAt, file.doChargesPaidBy);
     add('Delivery Order Payment', file.doPaymentRequestAmount, file.doPaymentRequestCurrency, file.deliveryOrderApplicationPayment, file.doPaymentRequestPaidAt);
+    (file.additionalCharges || []).forEach((charge) => add(charge.type.replaceAll('_', ' '), charge.amount, charge.currency, charge.paymentFlow, charge.paymentFlow?.operationsPaymentConfirmedAt));
     return rows;
   }, [file]);
 
@@ -256,7 +229,7 @@ export function AccountsPage({ navigate }: Props) {
         <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Invoice total (TZS)</p><p className="mt-1 text-xl font-bold">{accountOverview.totalInvoices.toLocaleString()}</p></div><div className="rounded-xl bg-orange-50 p-3 text-orange-700"><ArrowUpRight className="h-5 w-5" /></div></CardContent></Card>
         <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Charges in progress</p><p className="mt-1 text-2xl font-bold">{accountOverview.outstandingCharges}</p></div><div className="rounded-xl bg-amber-50 p-3 text-amber-700"><Wallet className="h-5 w-5" /></div></CardContent></Card>
       </div>}
-      {isCashier && <Card><CardHeader><CardTitle>File Payments Ready</CardTitle><CardDescription>Finance Manager prioritized these office payments. Confirm each only after payment is made.</CardDescription></CardHeader><CardContent className="space-y-2"><div className="max-w-xs"><PaymentSourceField id="accounts-quick-payment-source" value={quickPaymentSource} onChange={setQuickPaymentSource} /></div>{cashierChargeRequests.length ? cashierChargeRequests.map(({ shipment, title, flowKey, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.payer} payment · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Prioritized'}</p></div><Button onClick={() => confirmChargePayment(shipment, title, flowKey, flow!)}>Mark Paid</Button></div>) : <p className="text-sm text-slate-500">No file payments are prioritized for the Cashier.</p>}</CardContent></Card>}
+      {isCashier && <Card><CardHeader><CardTitle>File Payments Ready</CardTitle><CardDescription>Finance Manager prioritized these office payments. Open each request to confirm payment and attach proof for the Operations Clerk.</CardDescription></CardHeader><CardContent className="space-y-2">{cashierChargeRequests.length ? cashierChargeRequests.map(({ shipment, title, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.payer} payment · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Prioritized'}</p></div><Button onClick={() => navigate('files/:id', { id: shipment.id })}>Open payment request</Button></div>) : <p className="text-sm text-slate-500">No file payments are prioritized for the Cashier.</p>}</CardContent></Card>}
       {user && ['coo', 'managing_director', 'commercial_manager'].includes(user.role) && <Card><CardHeader><CardTitle>Office Payment Queue</CardTitle><CardDescription>Requests held in queue by the Finance Manager.</CardDescription></CardHeader><CardContent className="space-y-2">{queuedChargeRequests.length ? queuedChargeRequests.map(({ shipment, title, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.status?.replaceAll('_', ' ')} · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Queued'}</p></div><Button variant="outline" size="sm" onClick={() => navigate('files/:id', { id: shipment.id })}>View file</Button></div>) : <p className="text-sm text-slate-500">No office charge requests are on queue.</p>}</CardContent></Card>}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>{availableTabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value}>{tab.label}</TabsTrigger>)}</TabsList>

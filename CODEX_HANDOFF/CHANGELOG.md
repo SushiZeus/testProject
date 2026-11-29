@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-29 · Additional charge selection and final payment confirmation
+
+- Added a per-file Operations Clerk decision for additional charges or none. Available options are AIR: Swissport or Customs Warehouse Rent; SEA LCL: Port Charges or Customs Warehouse Rent; SEA FCL: Port Charges, Demurrage, or Customs Warehouse Rent. Each selected fee has a separate amount/invoice and uses the established contact-person and office approval path.
+- Added a final “Payments Confirmed” action for the assigned Operations Clerk after a client/office payment is reported and proof is available. Updated shipment statuses, dashboard action tasks, accounts cost rows, local shared client-payment storage, and Operations completion gates to reflect that final confirmation.
+- TypeScript check and Vite production build passed. The build retains existing large-bundle and mixed dynamic/static import warnings. No automated tests run. Local ERP source; no Netlify deployment.
+
 ## 2026-11-29 · Shipment status milestones and delivery handoff
 
 - File status segments now show confirmed Tax, Wharfage, Port, Swissport, and Delivery Order payments, permit uploads/completion, and Release/Delivery Order uploads for Air and Sea where applicable.
