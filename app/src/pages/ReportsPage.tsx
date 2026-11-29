@@ -23,10 +23,11 @@ import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import type { AppRoute } from '@/App';
-import { mockUsers, getDeclarantWorkload, getOperationClerkWorkload } from '@/data/mockData';
+import { getDeclarantWorkload, getOperationClerkWorkload } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 
 interface ReportsPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -125,7 +126,7 @@ export function ReportsPage({ }: ReportsPageProps) {
   // Workload Analysis
   const workloadAnalysis = useMemo(() => {
     if (user?.role === 'declaration_manager' || (user?.role && ['managing_director', 'coo', 'commercial_manager'].includes(user.role))) {
-      const declarants = mockUsers.filter(u => u.role === 'declarant');
+      const declarants = getManagedUsersSnapshot().filter(u => u.role === 'declarant' && u.isActive);
       return declarants.map(declarant => ({
         user: declarant,
         workload: getDeclarantWorkload(declarant.id, files),
@@ -134,7 +135,7 @@ export function ReportsPage({ }: ReportsPageProps) {
     }
     
     if (user?.role === 'operations_manager' || (user?.role && ['managing_director', 'coo', 'commercial_manager'].includes(user.role))) {
-      const clerks = mockUsers.filter(u => u.role === 'operation_clerk');
+      const clerks = getManagedUsersSnapshot().filter(u => u.role === 'operation_clerk' && u.isActive);
       return clerks.map(clerk => ({
         user: clerk,
         workload: getOperationClerkWorkload(clerk.id, files),
@@ -158,7 +159,7 @@ export function ReportsPage({ }: ReportsPageProps) {
     }, {} as Record<string, number>);
 
     const byStatus = departmentFiles.reduce((acc, file) => {
-      const status = getShipmentDisplayStatus(file).replace(/_/g, ' ');
+      const status = formatShipmentStatus(getShipmentDisplayStatus(file));
       acc[status] = (acc[status] || 0) + 1;
       return acc;
     }, {} as Record<string, number>);
@@ -278,7 +279,7 @@ export function ReportsPage({ }: ReportsPageProps) {
       ...departmentFiles.map(file => [
         file.fileNumber,
         file.client?.name || '',
-        getShipmentDisplayStatus(file).replace(/_/g, ' '),
+        formatShipmentStatus(getShipmentDisplayStatus(file)),
         file.shipmentType,
         file.transportMode,
         new Date(file.createdAt).toLocaleDateString()
@@ -431,7 +432,7 @@ export function ReportsPage({ }: ReportsPageProps) {
                 <div className="space-y-3">
                   {Object.entries(shipmentStats.byStatus).map(([status, count]) => (
                     <div key={status} className="flex items-center justify-between">
-                      <span className="text-sm font-medium">{status}</span>
+                      <span className="text-sm font-medium">{formatShipmentStatus(status)}</span>
                       <div className="flex items-center gap-2">
                         <div className="w-20 h-2 bg-gray-200 rounded-full overflow-hidden">
                           <div 

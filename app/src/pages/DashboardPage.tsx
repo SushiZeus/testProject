@@ -20,16 +20,16 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
-import { useDocumentStore } from '@/store/documentStore';
 import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
-import { getDeliveryDisplayStatus, isDeliveryKeyDocument, isDeliveryWorkflowFile } from '@/utils/delivery';
+import { getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
+import { getUserCategory } from '@/utils/userCategory';
 
 interface StatCardProps {
   title: string;
@@ -58,7 +58,7 @@ function StatCard({ title, value, description, icon: Icon, trend, color, onClick
   };
 
   return (
-    <Card 
+    <Card
       className={cn(
         "hover:shadow-md transition-shadow duration-200",
         clickable && "cursor-pointer hover:border-blue-300 hover:shadow-lg"
@@ -125,8 +125,8 @@ function RecentFileCard({ file, onClick, navigate, hideShippingStatuses = false,
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[visibleStatus as FileStatus] || (visibleStatus.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={visibleStatus.replace(/_/g, ' ')}>
-          {visibleStatus.replace(/_/g, ' ')}
+        <Badge variant="secondary" className={cn('max-w-full whitespace-normal break-words text-left text-xs leading-snug', statusColors[visibleStatus as FileStatus] || (visibleStatus.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={formatShipmentStatus(visibleStatus)}>
+          {formatShipmentStatus(visibleStatus)}
         </Badge>
         <ArrowRight className="w-4 h-4 text-gray-400" />
       </div>
@@ -141,8 +141,12 @@ interface DashboardPageProps {
 export function DashboardPage({ navigate }: DashboardPageProps) {
   const { user } = useAuthStore();
   const { files } = useFileStore();
-  const { getDocuments } = useDocumentStore();
   const { requests: pettyCashRequests } = usePettyCashStore();
+  const scopedFiles = useMemo(() => user?.role === 'contact_person'
+    ? files.filter((file) => file.contactPersonId === user.id && file.clientId === user.clientId)
+    : user?.role === 'customer'
+      ? files.filter((file) => !!user.clientId && file.clientId === user.clientId)
+      : files, [files, user]);
 
   const [stats, setStats] = useState({
     totalFiles: 0,
@@ -189,10 +193,10 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
 
     // Simple stats calculation without store function calls
     // Only count CLEARANCE files for clearance-related stats
-    const clearanceFiles = files.filter(f => f.serviceType === 'CLEARANCE');
-    const totalFiles = files.length;
+    const clearanceFiles = scopedFiles.filter(f => f.serviceType === 'CLEARANCE');
+    const totalFiles = scopedFiles.length;
     const waitingFiles = clearanceFiles.filter(f => f.status === 'WAITING_FOR_DECLARATION').length;
-    const completedFiles = files.filter(f => 
+    const completedFiles = scopedFiles.filter(f =>
       f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
       f.status === 'DELIVERED_TO_CLIENT' ||
       f.status === 'SHIPMENT_AT_WAREHOUSE' ||
@@ -208,7 +212,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       myAssignedFiles: 0, // Simplified for now
       pendingApprovals: 0, // Simplified for now
     });
-  }, [files, user]);
+  }, [scopedFiles, user]);
 
   const getRoleSpecificStats = () => {
     if (!user) return [];
@@ -220,7 +224,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         icon: FileText,
         color: 'blue' as const,
         clickable: true,
-        onClick: () => showFilteredFiles('All Files', files),
+        onClick: () => showFilteredFiles('All Files', scopedFiles),
       },
       {
         title: 'In Progress',
@@ -228,8 +232,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         icon: TrendingUp,
         color: 'purple' as const,
         clickable: true,
-        onClick: () => showFilteredFiles('In Progress Files', files.filter((f: ShipmentFile) => 
-          f.status !== 'WAITING_FOR_DECLARATION' && 
+        onClick: () => showFilteredFiles('In Progress Files', scopedFiles.filter((f: ShipmentFile) =>
+          f.status !== 'WAITING_FOR_DECLARATION' &&
           f.status !== 'ASSIGNED_TO_DECLARANT' &&
           f.status !== 'DECLARANT_ACKNOWLEDGED' &&
           f.status !== 'WAITING_FOR_FINAL_ASSESSMENT' &&
@@ -246,7 +250,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         icon: CheckCircle,
         color: 'green' as const,
         clickable: true,
-        onClick: () => showFilteredFiles('Completed Files', files.filter((f: ShipmentFile) => 
+        onClick: () => showFilteredFiles('Completed Files', scopedFiles.filter((f: ShipmentFile) =>
           f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
           f.status === 'DELIVERED_TO_CLIENT' ||
           f.status === 'SHIPMENT_AT_WAREHOUSE' ||
@@ -256,6 +260,10 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     ];
 
     switch (user.role) {
+      case 'contact_person':
+        return commonStats;
+      case 'customer':
+        return commonStats;
       case 'documentation_officer':
         // Show transport mode statistics - Only count CLEARANCE files
         const clearanceOnly = files.filter((f: ShipmentFile) => f.serviceType === 'CLEARANCE');
@@ -264,7 +272,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         const roadFiles = clearanceOnly.filter((f: ShipmentFile) => f.transportMode === 'ROAD');
         const railFiles = clearanceOnly.filter((f: ShipmentFile) => f.transportMode === 'RAIL');
         const filesWithoutDocs = clearanceOnly.filter((f: ShipmentFile) => f.documents.length === 0);
-        
+
         return [
           {
             title: 'SEA Shipments',
@@ -330,8 +338,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
           {
             title: 'In Progress',
-            value: clearanceFilesOnly.filter((f: ShipmentFile) => 
-              f.status !== 'WAITING_FOR_DECLARATION' && 
+            value: clearanceFilesOnly.filter((f: ShipmentFile) =>
+              f.status !== 'WAITING_FOR_DECLARATION' &&
               f.status !== 'CARGO_COLLECTED_FROM_AIRPORT' &&
               f.status !== 'DELIVERED_TO_CLIENT' &&
               f.status !== 'SHIPMENT_AT_WAREHOUSE' &&
@@ -340,8 +348,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
             icon: TrendingUp,
             color: 'purple' as const,
             clickable: true,
-            onClick: () => showFilteredFiles('In Progress Files', clearanceFilesOnly.filter((f: ShipmentFile) => 
-              f.status !== 'WAITING_FOR_DECLARATION' && 
+            onClick: () => showFilteredFiles('In Progress Files', clearanceFilesOnly.filter((f: ShipmentFile) =>
+              f.status !== 'WAITING_FOR_DECLARATION' &&
               f.status !== 'ASSIGNED_TO_DECLARANT' &&
               f.status !== 'DECLARANT_ACKNOWLEDGED' &&
               f.status !== 'WAITING_FOR_FINAL_ASSESSMENT' &&
@@ -354,7 +362,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
           {
             title: 'Completed',
-            value: clearanceFilesOnly.filter((f: ShipmentFile) => 
+            value: clearanceFilesOnly.filter((f: ShipmentFile) =>
               f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
               f.status === 'DELIVERED_TO_CLIENT' ||
               f.status === 'SHIPMENT_AT_WAREHOUSE' ||
@@ -363,7 +371,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
             icon: CheckCircle,
             color: 'green' as const,
             clickable: true,
-            onClick: () => showFilteredFiles('Completed Files', clearanceFilesOnly.filter((f: ShipmentFile) => 
+            onClick: () => showFilteredFiles('Completed Files', clearanceFilesOnly.filter((f: ShipmentFile) =>
               f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
               f.status === 'DELIVERED_TO_CLIENT' ||
               f.status === 'SHIPMENT_AT_WAREHOUSE' ||
@@ -381,12 +389,12 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         ];
       case 'declarant':
         const myFiles = files.filter((f: ShipmentFile) => f.assignedDeclarantId === user.id);
-        const waitingAssessment = files.filter((f: ShipmentFile) => 
-          f.assignedDeclarantId === user.id && 
+        const waitingAssessment = files.filter((f: ShipmentFile) =>
+          f.assignedDeclarantId === user.id &&
           f.status === 'WAITING_FOR_FINAL_ASSESSMENT'
         );
-        const declarationDone = files.filter((f: ShipmentFile) => 
-          f.assignedDeclarantId === user.id && 
+        const declarationDone = files.filter((f: ShipmentFile) =>
+          f.assignedDeclarantId === user.id &&
           (f.status === 'TAXES_PAID' || f.status === 'READY_FOR_OPERATIONS')
         );
         return [
@@ -407,7 +415,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
             onClick: () => showFilteredFiles('Files Waiting Assessment', waitingAssessment),
           },
           {
-            title: 'Declaration Done',
+            title: 'Declaration Completed',
             value: declarationDone.length,
             icon: CheckCircle,
             color: 'green' as const,
@@ -429,12 +437,12 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         ];
       case 'operation_clerk':
         const myOperationFiles = files.filter((f: ShipmentFile) => f.assignedOperationClerkId === user.id);
-        const pendingPermits = files.filter((f: ShipmentFile) => 
-          f.assignedOperationClerkId === user.id && 
+        const pendingPermits = files.filter((f: ShipmentFile) =>
+          f.assignedOperationClerkId === user.id &&
           f.status === 'WAITING_FOR_PERMIT_PAYMENTS'
         );
-        const readyForDelivery = files.filter((f: ShipmentFile) => 
-          f.assignedOperationClerkId === user.id && 
+        const readyForDelivery = files.filter((f: ShipmentFile) =>
+          f.assignedOperationClerkId === user.id &&
           f.status === 'SWISSPORT_CHARGES_PAID'
         );
         return [
@@ -565,16 +573,16 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         ];
       case 'driver':
         const myDriverFiles = files.filter((f: ShipmentFile) => f.assignedDriverId === user.id);
-        const pendingPickup = files.filter((f: ShipmentFile) => 
-          f.assignedDriverId === user.id && 
+        const pendingPickup = files.filter((f: ShipmentFile) =>
+          f.assignedDriverId === user.id &&
           f.status === 'DRIVER_ASSIGNED'
         );
-        const inTransit = files.filter((f: ShipmentFile) => 
-          f.assignedDriverId === user.id && 
+        const inTransit = files.filter((f: ShipmentFile) =>
+          f.assignedDriverId === user.id &&
           (f.status === 'DRIVER_COLLECTING_CARGO' || f.status === 'CARGO_COLLECTED_FROM_ICD' || f.status === 'CARGO_COLLECTED_FROM_AIRPORT')
         );
-        const delivered = files.filter((f: ShipmentFile) => 
-          f.assignedDriverId === user.id && 
+        const delivered = files.filter((f: ShipmentFile) =>
+          f.assignedDriverId === user.id &&
           f.status === 'DELIVERED_TO_CLIENT'
         );
         return [
@@ -612,18 +620,18 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
         ];
       case 'shipping_line_clerk':
-        const seaImportFiles = files.filter((f: ShipmentFile) => 
-          f.transportMode === 'SEA' && f.shipmentType === 'IMPORT'
+        const seaImportFiles = files.filter((f: ShipmentFile) =>
+          f.transportMode === 'SEA' && (f.shipmentType === 'IMPORT' || f.shipmentType === 'POST ENTRY')
         );
-        const seaExportFiles = files.filter((f: ShipmentFile) => 
-          f.transportMode === 'SEA' && f.shipmentType === 'EXPORT'
+        const seaExportFiles = files.filter((f: ShipmentFile) =>
+          f.transportMode === 'SEA' && (f.shipmentType === 'EXPORT' || f.shipmentType === 'RE-EXPORT')
         );
-        const pendingBLFiles = files.filter((f: ShipmentFile) => 
-          f.transportMode === 'SEA' && 
+        const pendingBLFiles = files.filter((f: ShipmentFile) =>
+          f.transportMode === 'SEA' &&
           (f.status === 'PROCESSING_DELIVERY_ORDER' || f.status === 'WAITING_FOR_DO_PAYMENT')
         );
-        const readyForCollection = files.filter((f: ShipmentFile) => 
-          f.transportMode === 'SEA' && 
+        const readyForCollection = files.filter((f: ShipmentFile) =>
+          f.transportMode === 'SEA' &&
           f.status === 'DELIVERY_ORDER_READY'
         );
         return [
@@ -661,14 +669,14 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
         ];
       case 'permits_clerk':
-        const pendingPermitsFiles = files.filter((f: ShipmentFile) => 
+        const pendingPermitsFiles = files.filter((f: ShipmentFile) =>
           (!!f.requiredPermits?.length && !f.permitsDoneAt) || !!f.permitInvoiceUrl ||
           f.status === 'WAITING_FOR_PERMIT' || f.status === 'WAITING_FOR_PERMITS' || f.status === 'WAITING_FOR_PERMIT_PAYMENTS'
         );
-        const permitsApproved = files.filter((f: ShipmentFile) => 
+        const permitsApproved = files.filter((f: ShipmentFile) =>
           !!f.permitsDoneAt || f.status === 'PERMITS_DONE' || f.status === 'PERMIT_PAYMENTS_DONE'
         );
-        const pendingInspection = files.filter((f: ShipmentFile) => 
+        const pendingInspection = files.filter((f: ShipmentFile) =>
           f.status === 'SHIPMENT_UNDER_VERIFICATION'
         );
         return [
@@ -750,8 +758,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           },
         ];
       case 'commercial_manager':
-        const importFiles = files.filter((f: ShipmentFile) => f.shipmentType === 'IMPORT');
-        const exportFiles = files.filter((f: ShipmentFile) => f.shipmentType === 'EXPORT');
+        const importFiles = files.filter((f: ShipmentFile) => f.shipmentType === 'IMPORT' || f.shipmentType === 'POST ENTRY');
+        const exportFiles = files.filter((f: ShipmentFile) => f.shipmentType === 'EXPORT' || f.shipmentType === 'RE-EXPORT');
         const transitFiles = files.filter((f: ShipmentFile) => f.shipmentType === 'TRANSIT');
         return [
           {
@@ -784,7 +792,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
             icon: CheckCircle,
             color: 'amber' as const,
             clickable: true,
-            onClick: () => showFilteredFiles('Completed Files', files.filter((f: ShipmentFile) => 
+            onClick: () => showFilteredFiles('Completed Files', files.filter((f: ShipmentFile) =>
               f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
               f.status === 'DELIVERED_TO_CLIENT' ||
               f.status === 'SHIPMENT_AT_WAREHOUSE' ||
@@ -835,7 +843,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
             icon: CheckCircle,
             color: 'amber' as const,
             clickable: true,
-            onClick: () => showFilteredFiles('Completed Files', files.filter((f: ShipmentFile) => 
+            onClick: () => showFilteredFiles('Completed Files', files.filter((f: ShipmentFile) =>
               f.status === 'CARGO_COLLECTED_FROM_AIRPORT' ||
               f.status === 'DELIVERED_TO_CLIENT' ||
               f.status === 'SHIPMENT_AT_WAREHOUSE' ||
@@ -849,7 +857,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           const today = new Date();
           return fileDate.toDateString() === today.toDateString();
         });
-        const errorFiles = files.filter((f: ShipmentFile) => 
+        const errorFiles = files.filter((f: ShipmentFile) =>
           f.status.includes('ERROR') || f.status.includes('FAILED')
         );
         return [
@@ -892,54 +900,14 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
   };
 
   const dashboardFiles = user?.role === 'shipping_line_clerk'
-    ? files.filter((file) => file.transportMode === 'SEA')
+    ? scopedFiles.filter((file) => file.transportMode === 'SEA')
     : user?.role === 'delivery_clerk'
-      ? files.filter(isDeliveryWorkflowFile)
-      : files;
-  const ownFileUploads = dashboardFiles.flatMap((file) => file.documents
-    .filter((document) => document.uploadedBy === user?.id && (user?.role !== 'delivery_clerk' || isDeliveryKeyDocument(`${document.documentName} ${document.documentType}`)))
-    .map((document) => ({ file, document: { id: document.id, documentName: document.documentName, fileUrl: document.fileUrl, uploadedAt: document.uploadedAt } })));
-  const ownStoredUploads = getDocuments()
-    .filter((document) => document.uploadedBy === user?.id && !!document.relatedFileId && (user?.role !== 'delivery_clerk' || isDeliveryKeyDocument(`${document.originalName} ${document.subCategory || ''}`)))
-    .flatMap((document) => {
-      const file = dashboardFiles.find((candidate) => candidate.id === document.relatedFileId);
-      return file ? [{ file, document: { id: document.id, documentName: document.originalName, fileUrl: document.fileUrl, uploadedAt: document.uploadedAt } }] : [];
-    });
-  const recentUploadUrls = new Set<string>();
-  const recentUploads = [...ownFileUploads, ...ownStoredUploads]
-    .filter(({ document }) => {
-      if (recentUploadUrls.has(document.fileUrl)) return false;
-      recentUploadUrls.add(document.fileUrl);
-      return true;
-    })
-    .sort((a, b) => new Date(b.document.uploadedAt).getTime() - new Date(a.document.uploadedAt).getTime())
-    .slice(0, 8);
+      ? scopedFiles.filter(isDeliveryWorkflowFile)
+      : scopedFiles;
   const recentFiles = [...dashboardFiles]
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
     .slice(0, 5);
   const hiddenForPermitsClerk = (status: string) => user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status);
-  const filesByDisplayStatus = new Map<string, ShipmentFile[]>();
-  dashboardFiles.forEach((file) => {
-    if (user?.role === 'delivery_clerk') {
-      const status = getDeliveryDisplayStatus(file);
-      filesByDisplayStatus.set(status, [...(filesByDisplayStatus.get(status) || []), file]);
-      return;
-    }
-    let hasPendingPermitWork = false;
-    getShipmentDisplayStatuses(file).forEach((status) => {
-      if (status === 'WAITING_FOR_PERMITS' || status === 'WAITING_FOR_PERMIT_PAYMENTS') {
-        hasPendingPermitWork = true;
-        return;
-      }
-      if (hiddenForPermitsClerk(status)) return;
-      filesByDisplayStatus.set(status, [...(filesByDisplayStatus.get(status) || []), file]);
-    });
-    if (hasPendingPermitWork) {
-      const combinedStatus = 'WAITING_FOR_PERMITS_AND_PAYMENTS';
-      filesByDisplayStatus.set(combinedStatus, [...(filesByDisplayStatus.get(combinedStatus) || []), file]);
-    }
-  });
-  const statusOverview = [...filesByDisplayStatus.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 
   const getQuickActions = () => {
     if (!user) return [];
@@ -1022,6 +990,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
   const approvalTasks = useMemo(() => {
     if (!user) return [];
     const tasks: Array<{ id: string; title: string; fileId?: string; fileNumber?: string; description: string; status: string; route: AppRoute; createdAt: Date | string }> = [];
+    const actionFiles = ['contact_person', 'customer'].includes(user.role) ? scopedFiles : files;
     const pettyCashStatuses: Record<string, string[]> = {
       hr_manager: ['PENDING_HR_APPROVAL'],
       operations_manager: ['PENDING_MANAGER_APPROVAL'],
@@ -1032,7 +1001,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     };
 
     pettyCashRequests.forEach((request) => {
-      if (request.requestedBy === user.id || !pettyCashStatuses[user.role]?.includes(request.status)) return;
+      const assignedLineManager = getUserCategory(user) === 'manager' &&
+        request.status === 'PENDING_MANAGER_APPROVAL' && request.managerId === user.id;
+      if (request.requestedBy === user.id || (!assignedLineManager && !pettyCashStatuses[user.role]?.includes(request.status))) return;
       tasks.push({
         id: `fund-${request.id}`,
         title: `Fund request ${request.requestNumber}`,
@@ -1049,7 +1020,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       { label: 'Taxes', flowKey: 'taxPaymentFlow' as const },
       { label: 'Wharfage', flowKey: 'wharfagePaymentFlow' as const },
     ];
-    files.forEach((file) => {
+    actionFiles.forEach((file) => {
       if (user.role === 'shipping_line_clerk' && file.transportMode !== 'SEA') return;
       if (user.role === 'finance_manager' || user.role === 'cashier') {
         (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
@@ -1178,7 +1149,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
     });
 
     return tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-  }, [user, pettyCashRequests, files]);
+  }, [user, pettyCashRequests, files, scopedFiles]);
   const officeChargeFilesAt = (status: string) => files.filter((file) => paymentFlowFor(file).some((flow) => flow?.payer === 'OFFICE' && flow.status === status));
   const officeChargeOpsPending = officeChargeFilesAt('OFFICE_PENDING_OPERATIONS');
   const officeChargeCooPending = officeChargeFilesAt('OFFICE_PENDING_COO');
@@ -1193,8 +1164,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       onClick: () => showFilteredFiles('Permit Payments Confirmed', permitPaymentsPendingCompletion),
     },
     {
-      title: 'Permits Done', value: permitsDoneFiles.length, icon: CheckCircle, color: 'green' as const,
-      onClick: () => showFilteredFiles('Permits Done', permitsDoneFiles),
+      title: 'Permits Complete', value: permitsDoneFiles.length, icon: CheckCircle, color: 'green' as const,
+      onClick: () => showFilteredFiles('Permits Complete', permitsDoneFiles),
     },
     {
       title: 'SEA Shipments', value: seaFiles.length, icon: Ship, color: 'blue' as const,
@@ -1293,28 +1264,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         </CardContent>
       </Card>}
 
-      <section aria-labelledby="file-status-overview-title" className="space-y-4">
-        <div>
-          <h2 id="file-status-overview-title" className="text-lg font-semibold text-gray-900">All File Statuses</h2>
-          <p className="text-sm text-gray-500">{user?.role === 'delivery_clerk' ? 'Delivery stages for assigned shipments.' : 'Current stages and parallel payment, permit, and delivery milestones across the files you can view.'}</p>
-        </div>
-        {statusOverview.length ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {statusOverview.map(([status, statusFiles]) => (
-              <StatCard
-                key={status}
-                title={status.replace(/_/g, ' ')}
-                value={statusFiles.length}
-                icon={Clock}
-                color={status.includes('PAID') || status.includes('DONE') || status.includes('COMPLETED') ? 'green' : 'amber'}
-                onClick={() => showFilteredFiles(status.replace(/_/g, ' '), statusFiles)}
-                clickable
-              />
-            ))}
-          </div>
-        ) : <p className="text-sm text-gray-500">No shipment files are currently recorded.</p>}
-      </section>
-
       {canViewClerkWorkflowOverview && (
         <section aria-labelledby="clerk-workflow-overview-title" className="space-y-4">
           <div>
@@ -1341,11 +1290,11 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       {filteredFilesDialog.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
           {/* Backdrop */}
-          <div 
+          <div
             className="fixed inset-0 bg-black bg-opacity-50"
             onClick={() => setFilteredFilesDialog({ ...filteredFilesDialog, open: false })}
           />
-          
+
           {/* Modal Content */}
           <div className="relative bg-white rounded-lg shadow-xl max-w-4xl w-full mx-4 max-h-[80vh] overflow-hidden">
             {/* Header */}
@@ -1369,7 +1318,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                 {filteredFilesDialog.files.length} file{filteredFilesDialog.files.length !== 1 ? 's' : ''} found
               </p>
             </div>
-            
+
             {/* Content */}
             <div className="p-6 overflow-y-auto max-h-[60vh]">
               <div className="space-y-3">
@@ -1413,7 +1362,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                           const visibleStatus = user?.role === 'delivery_clerk' ? primaryStatus : hiddenForPermitsClerk(primaryStatus)
                             ? getShipmentDisplayStatuses(file).find((status) => !hiddenForPermitsClerk(status)) || file.status
                             : primaryStatus;
-                          return <Badge variant="secondary" className={cn('max-w-52 truncate text-xs font-medium', statusColors[visibleStatus as FileStatus] || (visibleStatus.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={visibleStatus.replace(/_/g, ' ')}>{visibleStatus.replace(/_/g, ' ')}</Badge>;
+                          return <Badge variant="secondary" className={cn('max-w-full whitespace-normal break-words text-left text-xs font-medium leading-snug', statusColors[visibleStatus as FileStatus] || (visibleStatus.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={formatShipmentStatus(visibleStatus)}>{formatShipmentStatus(visibleStatus)}</Badge>;
                         })()}
                         <ArrowRight className="w-5 h-5 text-gray-400" />
                       </div>
@@ -1514,30 +1463,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         )}
       </div>
 
-      {recentUploads.length > 0 && <Card>
-        <CardHeader>
-          <CardTitle>Recent Uploads</CardTitle>
-          <CardDescription>Your latest uploads attached to shipment files</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="divide-y">
-              {recentUploads.map(({ file, document }) => (
-                <button
-                  key={`${file.id}-${document.id}`}
-                  type="button"
-                  onClick={() => navigate('files/:id', { id: file.id })}
-                  className="flex w-full min-w-0 items-center justify-between gap-4 py-3 text-left hover:bg-gray-50"
-                >
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-gray-900">{document.documentName}</span>
-                    <span className="block truncate text-sm text-gray-500">{file.fileNumber} · {file.client?.name || 'Unknown client'}</span>
-                  </span>
-                  <span className="shrink-0 text-xs text-gray-500">{new Date(document.uploadedAt).toLocaleString()}</span>
-                </button>
-              ))}
-          </div>
-        </CardContent>
-      </Card>}
     </div>
   );
 }

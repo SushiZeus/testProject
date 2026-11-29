@@ -29,6 +29,7 @@ import {
   Wrench,
   Trash2,
   ClipboardList,
+  Database,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -42,7 +43,9 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/store/authStore';
+import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { isCompleteClientKyc } from '@/utils/clientKyc';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 
@@ -68,10 +71,28 @@ const navItems: NavItem[] = [
     roles: ['*']
   },
   {
+    label: 'Client Communications',
+    icon: MessageSquare,
+    href: 'communications',
+    roles: ['contact_person', 'customer', 'coo', 'managing_director', 'commercial_manager'],
+  },
+  {
     label: 'File Opening',
     icon: FilePlus,
     href: 'files/open',
     roles: ['documentation_officer', 'administrator']
+  },
+  {
+    label: 'Client KYC',
+    icon: ClipboardCheck,
+    href: 'client-kyc',
+    roles: ['documentation_officer'],
+  },
+  {
+    label: 'Client Database',
+    icon: Database,
+    href: 'clients',
+    roles: ['commercial_manager', 'coo', 'managing_director'],
   },
   {
     label: 'Declaration',
@@ -108,6 +129,12 @@ const navItems: NavItem[] = [
     icon: Receipt,
     href: 'accounts',
     roles: ['accounts_clerk', 'cashier', 'finance_manager', 'commercial_manager', 'coo', 'managing_director', 'administrator'],
+  },
+  {
+    label: 'Bank & Cash',
+    icon: Banknote,
+    href: 'treasury',
+    roles: ['finance_manager', 'cashier', 'administrator'],
   },
   {
     label: 'Fixed Assets',
@@ -171,6 +198,12 @@ const navItems: NavItem[] = [
     roles: ['hr_manager', 'administrator']
   },
   {
+    label: 'Credential Audit',
+    icon: Settings,
+    href: 'account-security',
+    roles: ['administrator'],
+  },
+  {
     label: 'Documents',
     icon: FileText,
     href: 'documents',
@@ -210,6 +243,7 @@ interface DashboardLayoutProps {
 
 export function DashboardLayout({ children, navigate, currentRoute }: DashboardLayoutProps) {
   const { user, logout } = useAuthStore();
+  const { clients } = useFileStore();
   const { getUnreadCount, getNotificationsForUser, markAsRead, markFileNotificationsAsRead, markAllAsRead } = useNotificationStore();
   useEffect(() => {
     const handleAppNavigation = (event: Event) => {
@@ -224,6 +258,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
   const [expandedSections, setExpandedSections] = useState<string[]>(['Fixed Assets', 'Inventory']);
 
   const unreadCount = user ? getUnreadCount(user.id) : 0;
+  const incompleteKycCount = clients.filter((client) => !isCompleteClientKyc(client.kyc)).length;
   const notifications = user ? getNotificationsForUser(user.id).filter((notification) => !notification.isRead).slice(0, 5) : [];
 
   const toggleSection = (label: string) => {
@@ -250,6 +285,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       'shipping-line': ['/shipping-line'],
       'petty-cash': ['/petty-cash'],
       'accounts': ['/accounts'],
+      'treasury': ['/treasury'],
       'loans': ['/loans'],
       'leave-management': ['/leave-management'],
       'user-management': ['/user-management'],
@@ -270,9 +306,12 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
     window.location.reload();
   };
 
-  const filteredNavItems = navItems.filter(
-    item => item.roles.includes('*') || (user && item.roles.includes(user.role))
-  );
+  const filteredNavItems = navItems.filter((item) => {
+    if (user?.role === 'customer') return item.href === 'dashboard' || item.href === 'communications';
+    if (user?.role === 'contact_person') return item.href === 'dashboard' || item.href === 'comments' || item.href === 'communications';
+    if (item.href === 'communications' && user?.userType === 'manager' && user.department === 'Customer care') return true;
+    return item.roles.includes('*') || (user && item.roles.includes(user.role));
+  });
 
   const getInitials = (name: string) => {
     return name
@@ -344,6 +383,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
 
             // Regular item
             const notificationCount = getModuleNotificationCount(item.href!);
+            const badgeCount = item.href === 'client-kyc' ? incompleteKycCount : notificationCount;
             return (
               <button
                 key={item.href}
@@ -359,9 +399,9 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                 {sidebarOpen && (
                   <>
                     <span className="font-medium flex-1">{item.label}</span>
-                    {notificationCount > 0 && (
+                    {badgeCount > 0 && (
                       <Badge className="h-5 min-w-5 flex items-center justify-center p-0 px-1.5 bg-red-500 text-white text-xs">
-                        {notificationCount}
+                        {badgeCount}
                       </Badge>
                     )}
                   </>
@@ -452,6 +492,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
 
             // Regular item
             const notificationCount = getModuleNotificationCount(item.href!);
+            const badgeCount = item.href === 'client-kyc' ? incompleteKycCount : notificationCount;
             return (
               <button
                 key={item.href}
@@ -468,9 +509,9 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
               >
                 <item.icon className="w-5 h-5" />
                 <span className="font-medium flex-1">{item.label}</span>
-                {notificationCount > 0 && (
+                {badgeCount > 0 && (
                   <Badge className="h-5 min-w-5 flex items-center justify-center p-0 px-1.5 bg-red-500 text-white text-xs">
-                    {notificationCount}
+                    {badgeCount}
                   </Badge>
                 )}
               </button>
@@ -604,9 +645,9 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                   <User className="w-4 h-4 mr-2" />
                   Profile
                 </DropdownMenuItem>
-                <DropdownMenuItem>
+                <DropdownMenuItem onClick={() => navigate('account-security')}>
                   <Settings className="w-4 h-4 mr-2" />
-                  Settings
+                  Change Password
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={handleLogout} className="text-red-600">

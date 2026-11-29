@@ -4,21 +4,26 @@ import { LoginPage } from '@/pages/LoginPage';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { DashboardPage } from '@/pages/DashboardPage';
 import { FileOpeningPage } from '@/pages/FileOpeningPage';
+import { ClientDatabasePage } from '@/pages/ClientDatabasePage';
+import { ClientKycPage } from '@/pages/ClientKycPage';
 import { DeclarationPage } from '@/pages/DeclarationPage';
 import { OperationsPage } from '@/pages/OperationsPage';
 import { DeliveryPage } from '@/pages/DeliveryPage';
 import { ShippingLinePage } from '@/pages/ShippingLinePage';
 import { PettyCashPage } from '@/pages/PettyCashPage';
 import { AccountsPage } from '@/pages/AccountsPage';
+import { TreasuryPage } from '@/pages/TreasuryPage';
 import { DriverManagementPage } from '@/pages/DriverManagementPage';
 import { DriversPage } from '@/pages/DriversPage';
 import { ReportsPage } from '@/pages/ReportsPage';
 import { FileDetailPage } from '@/pages/FileDetailPage';
 import { CommentsPage } from '@/pages/CommentsPage';
+import { ClientCommunicationsPage } from '@/pages/ClientCommunicationsPage';
 import { PettyCashHistoryPage } from '@/pages/PettyCashHistoryPage';
 import { LeaveHistoryPage } from '@/pages/LeaveHistoryPage';
 import { LeaveManagementPage } from '@/pages/LeaveManagementPage';
 import { UserManagementPage } from '@/pages/UserManagementPage';
+import { AccountSecurityPage } from '@/pages/AccountSecurityPage';
 import { DocumentsPage } from '@/pages/DocumentsPage';
 import { AssetRegisterPage } from '@/pages/FixedAssets/AssetRegisterPage';
 import { AssetDetailPage } from '@/pages/FixedAssets/AssetDetailPage';
@@ -40,15 +45,19 @@ import { QuotationsPage } from '@/pages/QuotationsPage';
 import { LoansPage } from '@/pages/LoansPage';
 import { LoanDetailPage } from '@/pages/LoanDetailPage';
 import { useAuthStore } from '@/store/authStore';
+import { syncSharedClientPayments } from '@/store/fileStore';
 import { initializeSampleData } from '@/utils/initializeSampleData';
-import type { UserRole } from '@/types';
+import type { User, UserRole } from '@/types';
 
 export type AppRoute = 
   | 'login'
   | 'dashboard'
   | 'files/open'
+  | 'clients'
+  | 'client-kyc'
   | 'files/:id'
   | 'comments'
+  | 'communications'
   | 'declaration'
   | 'operations'
   | 'delivery'
@@ -56,11 +65,13 @@ export type AppRoute =
   | 'petty-cash'
   | 'petty-cash/history'
   | 'accounts'
+  | 'treasury'
   | 'claims'
   | 'claims/:id'
   | 'leave-management'
   | 'leave-management/history'
   | 'user-management'
+  | 'account-security'
   | 'documents'
   | 'reports'
   | 'drivers'
@@ -103,7 +114,26 @@ export type AppRoute =
 
 const hrAndAdministratorRoles: UserRole[] = ['hr_manager', 'administrator'];
 
-function canAccessRoute(route: AppRoute, role: UserRole): boolean {
+function canAccessRoute(route: AppRoute, role: UserRole, user?: User): boolean {
+  if (route === 'account-security') return true;
+  if (route === 'user-management') {
+    return role === 'hr_manager' || role === 'administrator';
+  }
+  if (route === 'treasury') return ['finance_manager', 'cashier', 'administrator'].includes(role);
+
+  if (route === 'communications') {
+    return ['contact_person', 'customer', 'coo', 'managing_director', 'commercial_manager'].includes(role) ||
+      (user?.userType === 'manager' && user.department === 'Customer care');
+  }
+
+  if (role === 'customer') {
+    return route === 'dashboard' || route === 'files/:id';
+  }
+
+  if (role === 'contact_person') {
+    return route === 'dashboard' || route === 'comments' || route === 'files/:id';
+  }
+
   if (route === 'payroll' || route.startsWith('payroll/')) {
     return false;
   }
@@ -112,13 +142,26 @@ function canAccessRoute(route: AppRoute, role: UserRole): boolean {
     return role === 'documentation_officer' || role === 'administrator';
   }
 
+  if (route === 'clients') {
+    return ['commercial_manager', 'coo', 'managing_director'].includes(role);
+  }
+  if (route === 'client-kyc') {
+    return role === 'documentation_officer';
+  }
+
   if (route === 'delivery') {
     return role === 'delivery_clerk' || role === 'operations_manager' || role === 'administrator';
   }
 
+  if (route === 'drivers-management') {
+    return role === 'hr_manager' || role === 'transport_manager' || role === 'administrator';
+  }
+
+  if (route === 'drivers') {
+    return role === 'hr_manager' || role === 'administrator';
+  }
+
   const hrOnlyRoute =
-    route === 'drivers' ||
-    route === 'drivers-management' ||
     route.startsWith('leave-management') ||
     route.startsWith('recruitment') ||
     route.startsWith('training') ||
@@ -128,14 +171,24 @@ function canAccessRoute(route: AppRoute, role: UserRole): boolean {
 }
 
 function App() {
-  const { isAuthenticated, user } = useAuthStore();
+  const { isAuthenticated, user, restoreSession } = useAuthStore();
+  const [authChecked, setAuthChecked] = useState(false);
   const [currentRoute, setCurrentRoute] = useState<AppRoute>('dashboard');
   const [routeParams, setRouteParams] = useState<Record<string, string>>({});
 
   // Initialize sample data on first load
   useEffect(() => {
     initializeSampleData();
+    restoreSession().finally(() => setAuthChecked(true));
   }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const refreshPayments = () => { syncSharedClientPayments(user).catch((error) => console.error('Could not refresh shared client payments:', error)); };
+    refreshPayments();
+    const timer = window.setInterval(refreshPayments, 5_000);
+    return () => window.clearInterval(timer);
+  }, [user?.id]);
 
   const navigate = (route: AppRoute, params?: Record<string, string>) => {
     setCurrentRoute(route);
@@ -143,6 +196,8 @@ function App() {
       setRouteParams(params);
     }
   };
+
+  if (!authChecked) return <div className="p-6 text-sm text-slate-600">Checking account session...</div>;
 
   if (!isAuthenticated) {
     return (
@@ -154,7 +209,7 @@ function App() {
   }
 
   const renderContent = () => {
-    if (!user || !canAccessRoute(currentRoute, user.role)) {
+    if (!user || !canAccessRoute(currentRoute, user.role, user)) {
       return (
         <div role="alert" className="mx-auto max-w-2xl rounded-xl border border-amber-200 bg-white p-6 shadow-sm">
           <h1 className="text-xl font-semibold text-slate-900">Access restricted</h1>
@@ -177,10 +232,16 @@ function App() {
         return <DashboardPage navigate={navigate} />;
       case 'files/open':
         return <FileOpeningPage navigate={navigate} />;
+      case 'clients':
+        return <ClientDatabasePage navigate={navigate} />;
+      case 'client-kyc':
+        return <ClientKycPage initialShipmentType={routeParams.shipmentType as import('@/types').ShipmentType | undefined} />;
       case 'files/:id':
         return <FileDetailPage fileId={routeParams.id} navigate={navigate} />;
       case 'comments':
         return <CommentsPage navigate={navigate} />;
+      case 'communications':
+        return <ClientCommunicationsPage navigate={navigate} />;
       case 'declaration':
         return <DeclarationPage navigate={navigate} />;
       case 'operations':
@@ -195,12 +256,16 @@ function App() {
         return <PettyCashHistoryPage navigate={navigate} />;
       case 'accounts':
         return <AccountsPage navigate={navigate} />;
+      case 'treasury':
+        return <TreasuryPage />;
       case 'leave-management':
         return <LeaveManagementPage navigate={navigate} />;
       case 'leave-management/history':
         return <LeaveHistoryPage navigate={navigate} />;
       case 'user-management':
         return <UserManagementPage />;
+      case 'account-security':
+        return <AccountSecurityPage />;
       case 'documents':
         return <DocumentsPage navigate={navigate} />;
       case 'reports':

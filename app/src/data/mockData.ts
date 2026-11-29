@@ -143,7 +143,7 @@ export const mockUsers: User[] = [
     email: 'transport_manager@company.com',
     name: 'Mark Johnson',
     role: 'transport_manager',
-    department: 'Transport',
+    department: 'Transportation',
     phone: '+255 712 345 014',
     isActive: true,
     createdAt: new Date('2024-01-01'),
@@ -301,19 +301,6 @@ export const mockUsers: User[] = [
     updatedAt: new Date('2024-01-01'),
   },
   
-  // Client Services
-  {
-    id: '18',
-    email: 'contact_person@company.com',
-    name: 'Michelle King',
-    role: 'contact_person',
-    department: 'Client Services',
-    phone: '+255 712 345 018',
-    isActive: true,
-    createdAt: new Date('2024-01-01'),
-    updatedAt: new Date('2024-01-01'),
-  },
-  
   // System Administration
   {
     id: '21',
@@ -365,9 +352,6 @@ export const userCredentials: Record<string, { email: string; password: string; 
   driver4: { email: 'driver4@company.com', password: 'driver123', role: 'driver', name: 'Samuel Garcia' },
   driver5: { email: 'driver5@company.com', password: 'driver123', role: 'driver', name: 'Benjamin Miller' },
   driver6: { email: 'driver6@company.com', password: 'driver123', role: 'driver', name: 'Nathan Davis' },
-  
-  // Client Services
-  contact_person: { email: 'contact_person@company.com', password: 'contact_person123', role: 'contact_person', name: 'Michelle King' },
   
   // System Administration
   administrator: { email: 'administrator@company.com', password: 'administrator123', role: 'administrator', name: 'Admin User' },

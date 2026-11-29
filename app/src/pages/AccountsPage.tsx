@@ -16,6 +16,10 @@ import type { DailyCashBalance, FileCostEntry, ShipmentChargePaymentFlow, Shipme
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { formatShipmentStatus } from '@/utils/shipmentStatus';
+import { PaymentSourceField } from '@/components/PaymentSourceField';
+import { recordTreasuryEntry } from '@/store/treasuryStore';
+import type { FundingSource } from '@/types';
 
 interface Props { navigate: (route: AppRoute, params?: Record<string, string>) => void }
 type ChargeRow = { title: string; amount: number; currency: string; status: string; paidAt?: Date; paidBy?: string; isOfficeCost: boolean };
@@ -42,15 +46,16 @@ export function AccountsPage({ navigate }: Props) {
   const [costAmount, setCostAmount] = useState('');
   const [cashDate, setCashDate] = useState(todayLocal());
   const [openingBalance, setOpeningBalance] = useState('');
-  const [activeTab, setActiveTab] = useState(user?.role === 'cashier' ? 'cashbook' : 'accounts');
+  const [activeTab, setActiveTab] = useState('accounts');
+  const [quickPaymentSource, setQuickPaymentSource] = useState<FundingSource | ''>('');
 
   const isAccountsClerk = user?.role === 'accounts_clerk';
   const isCashier = user?.role === 'cashier';
   const canEditAccounts = isAccountsClerk || user?.role === 'administrator';
-  const canManageCash = isCashier;
-  const canViewCash = !!user && ['cashier', 'finance_manager', 'commercial_manager', 'coo', 'managing_director'].includes(user.role);
+  const canManageCash = false;
+  const canViewCash = user?.role === 'administrator';
   const canViewProfit = !!user && ['commercial_manager', 'coo', 'managing_director'].includes(user.role);
-  const canViewAccountsTab = user?.role !== 'cashier';
+  const canViewAccountsTab = true;
   const visibleFiles = files;
   const queuedChargeRequests = files.flatMap((shipment) => ([
     ['Port Charges', shipment.portChargesPayment],
@@ -67,8 +72,16 @@ export function AccountsPage({ navigate }: Props) {
 
   const confirmChargePayment = (shipment: ShipmentFile, title: string, flowKey: string, flow: ShipmentChargePaymentFlow) => {
     if (!user || user.role !== 'cashier' || flow.status !== 'OFFICE_READY_FOR_CASHIER') return;
+    if (!quickPaymentSource) return toast.error('Select bank or cash before confirming payment');
+    const charge = flowKey === 'portChargesPayment' ? { amount: shipment.portChargesAmount, currency: shipment.portChargesCurrency, key: 'PORT' }
+      : flowKey === 'swissportChargesPayment' ? { amount: shipment.swissportChargesAmount, currency: shipment.swissportChargesCurrency, key: 'SWISSPORT' }
+        : flowKey === 'deliveryOrderApplicationPayment' ? { amount: shipment.doPaymentRequestAmount, currency: shipment.doPaymentRequestCurrency, key: 'DELIVERY_ORDER_APPLICATION' }
+          : { amount: shipment.doChargesAmount, currency: shipment.doChargesCurrency, key: 'DELIVERY_ORDER' };
+    try {
+      recordTreasuryEntry({ sourceKey: `charge:${shipment.id}:${charge.key}`, source: quickPaymentSource, direction: 'OUT', amount: charge.amount || 0, currency: charge.currency || 'TZS', description: `${title} · ${shipment.fileNumber}`, fileId: shipment.id, recordedBy: user.id });
+    } catch (error) { toast.error(error instanceof Error ? error.message : 'Could not record payment'); return; }
     const now = new Date();
-    const paidFlow = { ...flow, status: 'PAID' as const, cashierPaidBy: user.id, cashierPaidAt: now };
+    const paidFlow = { ...flow, status: 'PAID' as const, paymentSource: quickPaymentSource, cashierPaidBy: user.id, cashierPaidAt: now };
     const status = flowKey === 'portChargesPayment' ? 'PORT_CHARGES_PAID'
       : flowKey === 'swissportChargesPayment' ? 'SWISSPORT_CHARGES_PAID'
         : flowKey === 'deliveryOrderApplicationPayment' ? 'DELIVERY_ORDER_PAYMENTS_DONE' : shipment.status;
@@ -208,7 +221,7 @@ export function AccountsPage({ navigate }: Props) {
   }
   const availableTabs = [
     { value: 'accounts', label: 'File Accounts', show: canViewAccountsTab },
-    { value: 'cashbook', label: 'Daily Cash Balance', show: canViewCash },
+    { value: 'cashbook', label: 'Prior Cashbook', show: canViewCash },
     { value: 'profit', label: 'Profit & Loss', show: canViewProfit },
   ].filter((tab) => tab.show);
 
@@ -243,14 +256,14 @@ export function AccountsPage({ navigate }: Props) {
         <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Invoice total (TZS)</p><p className="mt-1 text-xl font-bold">{accountOverview.totalInvoices.toLocaleString()}</p></div><div className="rounded-xl bg-orange-50 p-3 text-orange-700"><ArrowUpRight className="h-5 w-5" /></div></CardContent></Card>
         <Card className="border-slate-200 shadow-sm"><CardContent className="flex items-center justify-between p-5"><div><p className="text-sm text-slate-500">Charges in progress</p><p className="mt-1 text-2xl font-bold">{accountOverview.outstandingCharges}</p></div><div className="rounded-xl bg-amber-50 p-3 text-amber-700"><Wallet className="h-5 w-5" /></div></CardContent></Card>
       </div>}
-      {isCashier && <Card><CardHeader><CardTitle>File Payments Ready</CardTitle><CardDescription>Finance Manager prioritized these office payments. Confirm each only after payment is made.</CardDescription></CardHeader><CardContent className="space-y-2">{cashierChargeRequests.length ? cashierChargeRequests.map(({ shipment, title, flowKey, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.payer} payment · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Prioritized'}</p></div><Button onClick={() => confirmChargePayment(shipment, title, flowKey, flow!)}>Mark Paid</Button></div>) : <p className="text-sm text-slate-500">No file payments are prioritized for the Cashier.</p>}</CardContent></Card>}
+      {isCashier && <Card><CardHeader><CardTitle>File Payments Ready</CardTitle><CardDescription>Finance Manager prioritized these office payments. Confirm each only after payment is made.</CardDescription></CardHeader><CardContent className="space-y-2"><div className="max-w-xs"><PaymentSourceField id="accounts-quick-payment-source" value={quickPaymentSource} onChange={setQuickPaymentSource} /></div>{cashierChargeRequests.length ? cashierChargeRequests.map(({ shipment, title, flowKey, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.payer} payment · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Prioritized'}</p></div><Button onClick={() => confirmChargePayment(shipment, title, flowKey, flow!)}>Mark Paid</Button></div>) : <p className="text-sm text-slate-500">No file payments are prioritized for the Cashier.</p>}</CardContent></Card>}
       {user && ['coo', 'managing_director', 'commercial_manager'].includes(user.role) && <Card><CardHeader><CardTitle>Office Payment Queue</CardTitle><CardDescription>Requests held in queue by the Finance Manager.</CardDescription></CardHeader><CardContent className="space-y-2">{queuedChargeRequests.length ? queuedChargeRequests.map(({ shipment, title, flow }) => <div key={`${shipment.id}-${title}`} className="flex flex-wrap items-center justify-between gap-3 rounded border p-3"><div><p className="font-medium">{title} · <ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} /></p><p className="text-sm text-slate-500">{flow?.status?.replaceAll('_', ' ')} · {flow?.financePriorityAt ? new Date(flow.financePriorityAt).toLocaleString() : 'Queued'}</p></div><Button variant="outline" size="sm" onClick={() => navigate('files/:id', { id: shipment.id })}>View file</Button></div>) : <p className="text-sm text-slate-500">No office charge requests are on queue.</p>}</CardContent></Card>}
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>{availableTabs.map((tab) => <TabsTrigger key={tab.value} value={tab.value}>{tab.label}</TabsTrigger>)}</TabsList>
         {canViewAccountsTab && <TabsContent value="accounts" className="space-y-5">
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
             <Card className="overflow-hidden border-slate-200 shadow-sm xl:col-span-1"><CardHeader className="bg-slate-50"><CardTitle>Shipment files</CardTitle><CardDescription>{visibleFiles.length} file accounts · select a file to view its ledger</CardDescription></CardHeader><CardContent className="max-h-[70vh] space-y-2 overflow-y-auto p-4">
-              {visibleFiles.map((shipment) => <div key={shipment.id} className={`w-full rounded-xl border p-3 transition-colors ${shipment.id === selectedFileId ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'}`}><div className="flex flex-wrap items-center justify-between gap-2"><ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} className="font-mono font-semibold" /><Button type="button" size="sm" variant="outline" onClick={() => setSelectedFileId(shipment.id)}>Open ledger</Button></div><span className="mt-1 block text-xs text-slate-500">{shipment.client?.name || shipment.clientId} · {shipment.transportMode}</span><span className="mt-2 flex flex-wrap gap-2 text-xs"><Badge variant="secondary">{shipment.status.replaceAll('_', ' ')}</Badge>{shipment.clientInvoiceAmount != null && <Badge className="bg-emerald-100 text-emerald-800">Invoiced</Badge>}</span></div>)}
+              {visibleFiles.map((shipment) => <div key={shipment.id} className={`w-full rounded-xl border p-3 transition-colors ${shipment.id === selectedFileId ? 'border-blue-500 bg-blue-50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'}`}><div className="flex flex-wrap items-center justify-between gap-2"><ShipmentFileLink fileId={shipment.id} fileNumber={shipment.fileNumber} navigate={navigate} className="font-mono font-semibold" /><Button type="button" size="sm" variant="outline" onClick={() => setSelectedFileId(shipment.id)}>Open ledger</Button></div><span className="mt-1 block text-xs text-slate-500">{shipment.client?.name || shipment.clientId} · {shipment.transportMode}</span><span className="mt-2 flex flex-wrap gap-2 text-xs"><Badge variant="secondary">{formatShipmentStatus(shipment.status)}</Badge>{shipment.clientInvoiceAmount != null && <Badge className="bg-emerald-100 text-emerald-800">Invoiced</Badge>}</span></div>)}
             </CardContent></Card>
 
             <div className="xl:col-span-2 space-y-4">
@@ -295,7 +308,7 @@ export function AccountsPage({ navigate }: Props) {
         </TabsContent>}
 
         {canViewCash && <TabsContent value="cashbook" className="space-y-4">
-          <Card><CardHeader><CardTitle>Daily Cash Balance</CardTitle><CardDescription>Closing balance is calculated from TZS payments made today and locked when acknowledged.</CardDescription></CardHeader><CardContent className="space-y-5">
+          <Card><CardHeader><CardTitle>Prior Cashbook</CardTitle><CardDescription>Historical cashbook estimates retained for review. Current bank and cash balances are recorded in Bank &amp; Cash.</CardDescription></CardHeader><CardContent className="space-y-5">
             <div className="grid grid-cols-1 md:grid-cols-[220px_1fr_auto] gap-4 items-end"><div className="space-y-2"><Label>Cash date</Label><Input type="date" value={cashDate} onChange={(event) => setCashDate(event.target.value)} /></div>{canManageCash && <div className="space-y-2"><Label>Opening balance (TZS)</Label><Input type="number" min="0" value={openingBalance} disabled={!!dayRecord?.closedAt} onChange={(event) => setOpeningBalance(event.target.value)} /></div>}{canManageCash && !dayRecord?.closedAt && <Button onClick={saveCashOpening}><Save className="mr-2 h-4 w-4" />Save opening balance</Button>}</div>
             {dayRecord && <div className="grid grid-cols-1 md:grid-cols-3 gap-4"><Card><CardContent className="p-4"><p className="text-sm text-slate-500">Opening balance</p><p className="text-2xl font-semibold">TZS {dayRecord.openingBalance.toLocaleString()}</p></CardContent></Card><Card><CardContent className="p-4"><p className="text-sm text-slate-500">Expenses {dayRecord.closedAt ? '(closed snapshot)' : '(live)'}</p><p className="text-2xl font-semibold text-red-700">TZS {(dayRecord.closedAt ? dayRecord.expenses : dailyExpenseItems.filter((item) => item.currency === 'TZS').reduce((sum, item) => sum + item.amount, 0)).toLocaleString()}</p></CardContent></Card><Card><CardContent className="p-4"><p className="text-sm text-slate-500">Closing balance</p><p className="text-2xl font-semibold">TZS {(dayRecord.closedAt ? dayRecord.closingBalance : dayRecord.openingBalance - dailyExpenseItems.filter((item) => item.currency === 'TZS').reduce((sum, item) => sum + item.amount, 0)).toLocaleString()}</p></CardContent></Card></div>}
             <div className="space-y-2"><h3 className="font-semibold">Payments included</h3>{(dayRecord?.closedAt ? dayRecord.expenseItems : dailyExpenseItems).map((item, index) => <div key={`${item.description}-${index}`} className="flex justify-between gap-3 rounded border p-3 text-sm"><span>{item.fileId ? `${files.find((entry) => entry.id === item.fileId)?.fileNumber || ''} · ` : ''}{item.description}</span><b>{item.currency} {item.amount.toLocaleString()}</b></div>)}{!(dayRecord?.closedAt ? dayRecord.expenseItems : dailyExpenseItems).length && <p className="text-sm text-slate-500">No payments found for this date.</p>}</div>

@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
-import type { PettyCashRequest, PettyCashStatus } from '@/types';
+import type { FundingSource, PettyCashRequest, PettyCashStatus } from '@/types';
 import { mockPettyCashRequests, getUserById } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
+import { getInitialPettyCashRoute } from '@/utils/requestRouting';
 
 interface PettyCashState {
   requests: PettyCashRequest[];
@@ -26,6 +28,7 @@ interface PettyCashState {
       financeComment?: string;
       cashierId?: string;
       paymentReference?: string;
+      paymentSource?: FundingSource;
       hrManagerId?: string;
       hrComment?: string;
     }
@@ -149,33 +152,16 @@ export const usePettyCashStore = (): PettyCashState => {
         throw new Error('Currency is required');
       }
 
-      // Determine initial status based on requester role and department
-      let initialStatus: PettyCashStatus = 'PENDING_MANAGER_APPROVAL';
-      
       const requester = getUserById(data.requestedBy);
-      
-      if (requester?.role === 'coo') {
-        // COO requests go directly to finance manager (no approval needed)
-        initialStatus = 'COO_DIRECT_TO_FINANCE';
-      } else if (requester?.role === 'documentation_officer') {
-        // Documentation officer requests go to HR first
-        initialStatus = 'PENDING_HR_APPROVAL';
-      } else if (requester?.role === 'declarant') {
-        // Declarant requests go to Declaration Manager first
-        initialStatus = 'PENDING_DECLARATION_MANAGER_APPROVAL';
-      } else if (requester?.role === 'shipping_line_clerk') {
-        // Shipping line clerk requests go to Operations Manager first
-        initialStatus = 'PENDING_MANAGER_APPROVAL';
-      } else if (requester?.role === 'permits_clerk') {
-        // Permits clerk requests go to Operations Manager first
-        initialStatus = 'PENDING_MANAGER_APPROVAL';
-      }
+      if (!requester) throw new Error('Requesting user could not be found');
+      const approvalRoute = getInitialPettyCashRoute(requester, getManagedUsersSnapshot());
 
       const newRequest: PettyCashRequest = {
         id: Math.random().toString(36).substr(2, 9),
         requestNumber: generateRequestNumber(),
         ...data,
-        status: initialStatus,
+        ...approvalRoute,
+        status: approvalRoute.status,
         createdAt: new Date(),
         updatedAt: new Date(),
       };

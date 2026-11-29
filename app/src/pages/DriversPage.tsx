@@ -21,11 +21,11 @@ import {
 import { Progress } from '@/components/ui/progress';
 import { useAuthStore } from '@/store/authStore';
 import { useFileStore } from '@/store/fileStore';
+import { useUserManagementStore } from '@/store/userManagementStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import type { ShipmentFile, User } from '@/types';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import type { AppRoute } from '@/App';
-import { mockUsers } from '@/data/mockData';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
@@ -115,22 +115,23 @@ interface DriversPageProps {
 export function DriversPage({ navigate }: DriversPageProps) {
   const { user, canManipulateDriversModule, canViewDriversModule } = useAuthStore();
   const { files, assignDriver } = useFileStore();
+  const { users } = useUserManagementStore();
   const { addNotification } = useNotificationStore();
 
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<ShipmentFile | null>(null);
   const [selectedDriver, setSelectedDriver] = useState('');
 
-  const drivers = mockUsers.filter((u: User) => u.role === 'driver');
+  const drivers = users.filter((u: User) => u.role === 'driver' && (user?.role !== 'hr_manager' || u.truckSize === 'SMALL'));
   const canManipulate = canManipulateDriversModule();
   const canView = canViewDriversModule();
 
   // Files that need driver assignment
-  const filesNeedingDrivers = files.filter((f: ShipmentFile) => 
+  const filesNeedingDrivers = files.filter((f: ShipmentFile) =>
     f.status === 'DRIVER_REQUESTED' || 
     f.status === 'DRIVER_ASSIGNED' ||
     f.status === 'DRIVER_COLLECTING_CARGO'
-  );
+  ).filter((file) => user?.role !== 'hr_manager' || file.requestedTruckSize === 'SMALL');
 
   const getDriverWorkload = (driverId: string) => {
     const driverFiles = files.filter(f => f.assignedDriverId === driverId);
@@ -151,6 +152,12 @@ export function DriversPage({ navigate }: DriversPageProps) {
   const handleAssignDriver = () => {
     if (!selectedDriver || !selectedFile || !user) return;
 
+    const selectedDriverAccount = drivers.find((driver) => driver.id === selectedDriver);
+    if (selectedFile.requestedTruckSize && selectedDriverAccount?.truckSize !== selectedFile.requestedTruckSize) {
+      toast.error(`Select a ${selectedFile.requestedTruckSize.toLowerCase()} truck driver for this shipment`);
+      return;
+    }
+
     assignDriver(selectedFile.id, selectedDriver, user.id);
     
     addNotification({
@@ -169,13 +176,13 @@ export function DriversPage({ navigate }: DriversPageProps) {
   };
 
   const stats = {
-    needingDrivers: files.filter((f: ShipmentFile) => f.status === 'DRIVER_REQUESTED').length,
-    assigned: files.filter((f: ShipmentFile) => f.status === 'DRIVER_ASSIGNED').length,
-    collecting: files.filter((f: ShipmentFile) => f.status === 'DRIVER_COLLECTING_CARGO').length,
-    completed: files.filter((f: ShipmentFile) => 
+    needingDrivers: filesNeedingDrivers.filter((f: ShipmentFile) => f.status === 'DRIVER_REQUESTED').length,
+    assigned: filesNeedingDrivers.filter((f: ShipmentFile) => f.status === 'DRIVER_ASSIGNED').length,
+    collecting: filesNeedingDrivers.filter((f: ShipmentFile) => f.status === 'DRIVER_COLLECTING_CARGO').length,
+    completed: files.filter((f: ShipmentFile) => (user?.role !== 'hr_manager' || drivers.some((driver) => driver.id === f.assignedDriverId)) && (
       f.status === 'CARGO_COLLECTED_FROM_AIRPORT' || 
       f.status === 'CARGO_COLLECTED_FROM_ICD'
-    ).length,
+    )).length,
   };
 
   if (!canView) {
@@ -341,7 +348,7 @@ export function DriversPage({ navigate }: DriversPageProps) {
                             'bg-purple-100 text-purple-700'
                           )}
                         >
-                          {getShipmentDisplayStatus(file).replace(/_/g, ' ')}
+                          {formatShipmentStatus(getShipmentDisplayStatus(file))}
                         </Badge>
                       </td>
                       <td className="py-4 px-4">
@@ -420,7 +427,7 @@ export function DriversPage({ navigate }: DriversPageProps) {
                   <SelectValue placeholder="Choose a driver" />
                 </SelectTrigger>
                 <SelectContent>
-                  {drivers.map((driver: User) => {
+                  {drivers.filter((driver) => !selectedFile?.requestedTruckSize || driver.truckSize === selectedFile.requestedTruckSize).map((driver: User) => {
                     const workload = getDriverWorkload(driver.id);
                     return (
                       <SelectItem key={driver.id} value={driver.id}>

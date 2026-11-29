@@ -1,10 +1,22 @@
 import type { FileStatus, ShipmentFile } from '@/types';
+import { isDeliveryWorkflowFile } from '@/utils/delivery';
+
+const shipmentStatusLabels: Record<string, string> = {
+  DECLARATION_DONE: 'Declaration Completed',
+  OPERATIONS_DONE: 'Operations Completed',
+  PERMITS_DONE: 'Permits Complete',
+};
+
+export const formatShipmentStatus = (status: string) =>
+  shipmentStatusLabels[status] || status.replaceAll('_', ' ');
 
 type ShipmentStatusFields = Pick<
   ShipmentFile,
   | 'status'
+  | 'operationsDoneAt'
   | 'requiredPermits'
   | 'permitsDoneAt'
+  | 'permitDocumentUrl'
   | 'transportMode'
   | 'taxDocumentUrl'
   | 'taxPaymentConfirmed'
@@ -23,6 +35,8 @@ type ShipmentStatusFields = Pick<
   | 'deliveryOrderDocumentUrl'
   | 'doPaymentRequestInvoiceUrl'
   | 'doPaymentRequestStatus'
+  | 'doPaymentRequestPaidAt'
+  | 'doChargesPaidAt'
   | 'portChargesPayment'
   | 'swissportChargesPayment'
   | 'deliveryOrderChargesPayment'
@@ -35,6 +49,11 @@ export const hasPortChargesRequest = (file: Pick<ShipmentFile, 'portChargesUrl' 
 export const hasSwissportChargesRequest = (file: Pick<ShipmentFile, 'swissportChargesUrl' | 'swissportChargesAmount'>) =>
   !!file.swissportChargesUrl || (typeof file.swissportChargesAmount === 'number' && file.swissportChargesAmount > 0);
 
+export const isSwissportChargesPaid = (file: Pick<ShipmentFile, 'swissportChargesPaidAt' | 'swissportChargesPayment'>) =>
+  !!file.swissportChargesPaidAt || file.swissportChargesPayment?.status === 'PAID' ||
+  !!file.swissportChargesPayment?.clientPaidAt || !!file.swissportChargesPayment?.financePaidAt ||
+  !!file.swissportChargesPayment?.cashierPaidAt;
+
 /** Returns the highest-priority outstanding clearance milestone for display. */
 export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus {
   const permitsCompleted = !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.status === 'OPERATIONS_DONE';
@@ -42,8 +61,11 @@ export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus
   if (file.transportMode === 'SEA' && hasPortChargesRequest(file) && !file.portChargesPaidAt && file.status !== 'PORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
     return 'WAITING_FOR_PORT_CHARGES_PAYMENT';
   }
-  if (file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !file.swissportChargesPaidAt && file.status !== 'SWISSPORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
+  if (file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !isSwissportChargesPaid(file) && !isDeliveryWorkflowFile(file)) {
     return 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT';
+  }
+  if (file.transportMode === 'AIR' && isSwissportChargesPaid(file) && !isDeliveryWorkflowFile(file)) {
+    return 'SWISSPORT_CHARGES_PAID';
   }
   if (file.transportMode === 'AIR' && ['WAITING_FOR_DELIVERY_ORDER', 'PROCESSING_DELIVERY_ORDER', 'WAITING_FOR_DO_PAYMENT', 'DELIVERY_ORDER_PAYMENTS_DONE', 'WAITING_FOR_DELIVERY_ORDER_SUBMISSION', 'DELIVERY_ORDER_SUBMITTED', 'DELIVERY_ORDER_READY', 'DELIVERY_ORDER_COLLECTED'].includes(file.status)) {
     return file.releaseOrderUrl ? 'RELEASE_ORDER_RECEIVED' : 'WAITING_FOR_RELEASE_ORDER';
@@ -66,9 +88,13 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     'DELIVERY_ORDER_PAYMENTS_DONE', 'WAITING_FOR_DELIVERY_ORDER_SUBMISSION',
     'DELIVERY_ORDER_SUBMITTED', 'DELIVERY_ORDER_READY', 'DELIVERY_ORDER_COLLECTED',
   ]);
-  addStatus(file.transportMode === 'AIR' && airSeaOnlyStatuses.has(file.status)
-    ? file.releaseOrderUrl ? 'RELEASE_ORDER_RECEIVED' : 'WAITING_FOR_RELEASE_ORDER'
-    : file.status);
+  addStatus(file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !isSwissportChargesPaid(file) && normalizeStatus(file.status) === 'SWISSPORT_CHARGES_PAID'
+    ? 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
+    : file.transportMode === 'AIR' && isSwissportChargesPaid(file) && normalizeStatus(file.status) === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
+    ? 'SWISSPORT_CHARGES_PAID'
+    : file.transportMode === 'AIR' && airSeaOnlyStatuses.has(file.status)
+      ? file.releaseOrderUrl ? 'RELEASE_ORDER_RECEIVED' : 'WAITING_FOR_RELEASE_ORDER'
+      : file.status);
   const operationsStatuses = new Set([
     'READY_FOR_OPERATIONS',
     'WAITING_FOR_PERMIT',
@@ -102,6 +128,8 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     'COMPLETED',
   ]);
   if (file.status === 'OPERATIONS_DONE') {
+    addStatus('MOVED_TO_DELIVERY');
+  } else if (file.operationsDoneAt || isDeliveryWorkflowFile(file)) {
     addStatus('MOVED_TO_DELIVERY');
   } else if (file.declarationDoneAt || operationsStatuses.has(file.status)) {
     addStatus('MOVED_TO_OPERATIONS');
@@ -141,6 +169,8 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     const stage = declarationPaymentStage(file.taxPaymentFlow?.status);
     if (stage) addStatus(`TAX · ${stage}`);
   }
+  if (file.taxPaymentConfirmed || file.taxPaymentFlow?.status === 'PAID') addStatus('TAX_PAID');
+  if (file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID') addStatus('WHARFAGE_PAID');
 
   if (file.transportMode === 'SEA') {
     if (file.taxPaymentConfirmed && !file.wharfageDocumentUrl) {
@@ -153,14 +183,24 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   }
 
   const permitsCompleted = !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.status === 'OPERATIONS_DONE';
+  if (file.permitsDoneAt && file.status !== 'PERMITS_DONE') addStatus('PERMITS_DONE');
+  if ((file.requiredPermits || []).some((permit) => !!permit.permitUrl) || !!file.permitDocumentUrl) addStatus('PERMITS_UPLOADED');
   if (file.requiredPermits?.length && !permitsCompleted) addStatus('WAITING_FOR_PERMITS');
 
-  if (file.transportMode === 'SEA' && hasPortChargesRequest(file) && !file.portChargesPaidAt && file.status !== 'PORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
+  if (file.releaseOrderUrl) addStatus('RELEASE_ORDER_UPLOADED');
+  if (file.transportMode === 'SEA' && file.deliveryOrderDocumentUrl) addStatus('DELIVERY_ORDER_UPLOADED');
+  if (file.portChargesPayment?.status === 'PAID' || file.portChargesPaidAt) addStatus('PORT_CHARGES_PAID');
+  if (file.deliveryOrderApplicationPayment?.status === 'PAID' || file.doPaymentRequestPaidAt) addStatus('DELIVERY_ORDER_PAYMENT_PAID');
+  if (file.deliveryOrderChargesPayment?.status === 'PAID' || file.doChargesPaidAt) addStatus('DELIVERY_ORDER_CHARGES_PAID');
+
+  if (file.transportMode === 'SEA' && hasPortChargesRequest(file) && !file.portChargesPaidAt && file.status !== 'PORT_CHARGES_PAID') {
     addStatus('WAITING_FOR_PORT_CHARGES_PAYMENT');
   }
-  if (file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !file.swissportChargesPaidAt && file.status !== 'SWISSPORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
+  if (file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !isSwissportChargesPaid(file) && !isDeliveryWorkflowFile(file)) {
     addStatus('WAITING_FOR_SWISSPORT_CHARGES_PAYMENT');
   }
+  if (file.transportMode === 'AIR' && isSwissportChargesPaid(file) && !isDeliveryWorkflowFile(file)) addStatus('SWISSPORT_CHARGES_PAID');
+  if (file.transportMode === 'AIR' && isSwissportChargesPaid(file)) addStatus('SWISSPORT_CHARGES_PAID');
   if (file.transportMode === 'SEA') {
     if (file.releaseOrderUrl && !file.deliveryOrderDocumentUrl) addStatus('WAITING_FOR_DELIVERY_ORDER');
     if (file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING') addStatus('WAITING_FOR_DO_PAYMENT');
@@ -168,7 +208,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
   }
 
-  addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPayment?.status);
+  if (file.transportMode === 'AIR' && !isSwissportChargesPaid(file)) addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPayment?.status);
 
   return [...statuses];
 }
@@ -205,25 +245,26 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
   declarationAction('Tax', file.taxPaymentFlow?.status);
   declarationAction('Wharfage', file.wharfagePaymentFlow?.status);
   chargeAction('Port charges', file.portChargesPayment?.status);
-  chargeAction('Swissport charges', file.swissportChargesPayment?.status);
+  if (!isSwissportChargesPaid(file)) chargeAction('Swissport charges', file.swissportChargesPayment?.status);
   if (file.transportMode === 'SEA') {
     chargeAction('Delivery Order charges', file.deliveryOrderChargesPayment?.status);
     chargeAction('Delivery Order payment', file.deliveryOrderApplicationPayment?.status);
   }
 
   if (actions.length) return actions;
-  const fallback = file.status === 'WAITING_FOR_DECLARATION' ? 'Waiting for Declaration Manager to assign a declarant.'
-    : file.status === 'ASSIGNED_TO_DECLARANT' ? 'Declarant is processing the declaration.'
-      : file.status === 'WAITING_FOR_FINAL_ASSESSMENT' ? 'Waiting for the declaration team to complete the final assessment.'
-      : file.status === 'WAITING_FOR_TAX_PAYMENT' ? 'Waiting for tax payer selection or payment request.'
-        : file.status === 'WAITING_FOR_WHARFAGE_PAYMENT' || file.status === 'WAITING_FOR_WHARFAGE_CHARGES' ? 'Waiting for Wharfage payer selection or payment request.'
-      : file.status === 'WAITING_FOR_PERMITS' || file.status === 'WAITING_FOR_PERMIT' ? 'Waiting for the Permits Clerk to provide the required permits.'
-            : file.status === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ? 'Waiting for Port charges payment.'
-              : file.status === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT' ? 'Waiting for Swissport charges payment.'
-      : file.transportMode === 'SEA' && file.status === 'WAITING_FOR_DELIVERY_ORDER' ? 'Waiting for the Shipping Line Clerk to provide the Delivery Order.'
-                  : file.status === 'WAITING_FOR_DO_PAYMENT' ? 'Waiting for Delivery Order payment confirmation.'
-        : file.status === 'READY_FOR_OPERATIONS' ? 'Ready for Operations Manager to assign a clerk.'
-          : file.status === 'SWISSPORT_CHARGES_PAID' ? 'Ready for delivery arrangements.'
+  const fallbackStatus = getShipmentDisplayStatus(file);
+  const fallback = fallbackStatus === 'WAITING_FOR_DECLARATION' ? 'Waiting for Declaration Manager to assign a declarant.'
+    : fallbackStatus === 'ASSIGNED_TO_DECLARANT' ? 'Declarant is processing the declaration.'
+      : fallbackStatus === 'WAITING_FOR_FINAL_ASSESSMENT' ? 'Waiting for the declaration team to complete the final assessment.'
+      : fallbackStatus === 'WAITING_FOR_TAX_PAYMENT' ? 'Waiting for tax payer selection or payment request.'
+        : fallbackStatus === 'WAITING_FOR_WHARFAGE_PAYMENT' || fallbackStatus === 'WAITING_FOR_WHARFAGE_CHARGES' ? 'Waiting for Wharfage payer selection or payment request.'
+      : fallbackStatus === 'WAITING_FOR_PERMITS' || fallbackStatus === 'WAITING_FOR_PERMIT' ? 'Waiting for the Permits Clerk to provide the required permits.'
+            : fallbackStatus === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ? 'Waiting for Port charges payment.'
+              : fallbackStatus === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT' ? 'Waiting for Swissport charges payment.'
+      : file.transportMode === 'SEA' && fallbackStatus === 'WAITING_FOR_DELIVERY_ORDER' ? 'Waiting for the Shipping Line Clerk to provide the Delivery Order.'
+                  : fallbackStatus === 'WAITING_FOR_DO_PAYMENT' ? 'Waiting for Delivery Order payment confirmation.'
+        : fallbackStatus === 'READY_FOR_OPERATIONS' ? 'Ready for Operations Manager to assign a clerk.'
+          : fallbackStatus === 'SWISSPORT_CHARGES_PAID' ? 'Swissport payment confirmed.'
             : undefined;
   return fallback ? [fallback] : [];
 }

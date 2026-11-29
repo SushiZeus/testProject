@@ -32,7 +32,7 @@ import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { getDeclarationPaymentContactIds } from '@/utils/declarationPaymentAccess';
@@ -79,24 +79,24 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     containerNumbers: '',
   });
 
-  // Filter for ALL SEA shipments (Import and Export) - Show from creation
+  // Include every SEA clearance file that can require a Delivery Order.
   const seaShipments = files.filter((f: ShipmentFile) => 
     f.transportMode === 'SEA' && 
-    (f.shipmentType === 'IMPORT' || f.shipmentType === 'EXPORT')
+    ['IMPORT', 'EXPORT', 'RE-EXPORT', 'POST ENTRY'].includes(f.shipmentType)
   );
 
   const filteredFiles = seaShipments.filter((file: ShipmentFile) => {
     if (activeTab === 'all') return true;
-    if (activeTab === 'import') return file.shipmentType === 'IMPORT';
-    if (activeTab === 'export') return file.shipmentType === 'EXPORT';
+    if (activeTab === 'import') return file.shipmentType === 'IMPORT' || file.shipmentType === 'POST ENTRY';
+    if (activeTab === 'export') return file.shipmentType === 'EXPORT' || file.shipmentType === 'RE-EXPORT';
     if (activeTab === 'waiting_do') return !file.deliveryOrderDocumentUrl;
     return true;
   });
 
   const stats = {
     totalSea: seaShipments.length,
-    imports: seaShipments.filter(f => f.shipmentType === 'IMPORT').length,
-    exports: seaShipments.filter(f => f.shipmentType === 'EXPORT').length,
+    imports: seaShipments.filter(f => f.shipmentType === 'IMPORT' || f.shipmentType === 'POST ENTRY').length,
+    exports: seaShipments.filter(f => f.shipmentType === 'EXPORT' || f.shipmentType === 'RE-EXPORT').length,
     waitingDO: seaShipments.filter(f => !f.deliveryOrderDocumentUrl).length,
   };
 
@@ -413,7 +413,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                           </td>
                           <td className="py-4 px-4">
                             <Badge variant="secondary" className={cn('text-xs', statusColors[getShipmentDisplayStatus(file)])}>
-                              {getShipmentDisplayStatus(file).replace(/_/g, ' ')}
+                              {formatShipmentStatus(getShipmentDisplayStatus(file))}
                             </Badge>
                           </td>
                           <td className="py-4 px-4 text-sm text-slate-600">

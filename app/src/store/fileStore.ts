@@ -7,6 +7,31 @@ import {
   mockShipmentFiles, mockClients, mockActivityLogs, 
   getUserById, 
 } from '@/data/mockData';
+import { accountRequest } from '@/utils/accountApi';
+
+export interface SharedClientPayment {
+  id: string;
+  file_id: string;
+  file_number: string;
+  client_id: string;
+  contact_person_id: string;
+  charge_type: 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION';
+  amount: number;
+  paid_at: string;
+  proofUrl: string;
+}
+
+const sharedChargeFields = {
+  PORT: { flow: 'portChargesPayment', paidAt: 'portChargesPaidAt', amount: 'portChargesAmount', label: 'Port Charges' },
+  SWISSPORT: { flow: 'swissportChargesPayment', paidAt: 'swissportChargesPaidAt', amount: 'swissportChargesAmount', label: 'Swissport Charges' },
+  DELIVERY_ORDER: { flow: 'deliveryOrderChargesPayment', paidAt: 'doChargesPaidAt', amount: 'doChargesAmount', label: 'Delivery Order Charges' },
+  DELIVERY_ORDER_APPLICATION: { flow: 'deliveryOrderApplicationPayment', paidAt: 'doPaymentRequestPaidAt', amount: 'doPaymentRequestAmount', label: 'Delivery Order Payment' },
+} as const;
+const proofExtension = (dataUrl: string) => dataUrl.startsWith('data:application/pdf') ? 'pdf'
+  : dataUrl.startsWith('data:image/png') ? 'png'
+    : dataUrl.startsWith('data:image/webp') ? 'webp'
+      : dataUrl.startsWith('data:application/vnd.openxmlformats-officedocument.wordprocessingml.document') ? 'docx'
+        : dataUrl.startsWith('data:application/msword') ? 'doc' : 'jpg';
 
 interface FileState {
   files: ShipmentFile[];
@@ -53,13 +78,14 @@ interface FileState {
   getFilesByDeclarant: (declarantId: string) => ShipmentFile[];
   getFilesByOperationClerk: (clerkId: string) => ShipmentFile[];
   addClient: (client: Omit<Client, 'id' | 'createdAt' | 'updatedAt' | 'isActive'>) => Client;
+  updateClient: (id: string, updates: Partial<Client>) => Client | undefined;
   getClientById: (id: string) => Client | undefined;
   getActivityLogs: (fileId: string) => ActivityLog[];
 }
 
 const generateFileNumber = (shipmentType: ShipmentType, transportMode: TransportMode, existingFiles: ShipmentFile[]): string => {
   // Get abbreviations
-  const shipmentAbbr = shipmentType.substring(0, 3).toUpperCase(); // IMP, EXP, TRA, TRA
+  const shipmentAbbr = shipmentType === 'RE-EXPORT' ? 'REX' : shipmentType === 'POST ENTRY' ? 'PEN' : shipmentType.substring(0, 3).toUpperCase();
   const transportAbbr = transportMode.substring(0, 3).toUpperCase(); // AIR, SEA, ROA, RAI
   const year = new Date().getFullYear();
   
@@ -154,6 +180,83 @@ const notify = () => {
   cacheInvalidated = true; // Invalidate cache when state changes
   listeners.forEach(fn => fn());
 };
+
+export function applySharedClientPayments(payments: SharedClientPayment[]) {
+  const addedLogs: ActivityLog[] = [];
+  let changed = false;
+  const files = state.files.map((file) => {
+    let next = file;
+    for (const payment of payments) {
+      const config = sharedChargeFields[payment.charge_type];
+      if (!config || file.fileNumber !== payment.file_number || file.clientId !== payment.client_id ||
+          Number(file[config.amount]) !== payment.amount) continue;
+      const flow = next[config.flow] || {};
+      if (flow.status === 'PAID' && flow.clientPaymentProofUrl === payment.proofUrl && next[config.paidAt]) continue;
+      const status = payment.charge_type === 'SWISSPORT' &&
+          ['WAITING_FOR_SWISSPORT_CHARGES_PAYMENT', 'WAITING_FOR_SWISSPORT_PAYMENTS'].includes(next.status)
+        ? 'SWISSPORT_CHARGES_PAID'
+        : payment.charge_type === 'PORT' && ['WAITING_FOR_PORT_CHARGES_PAYMENT', 'WAITING_FOR_PORT_PAYMENT'].includes(next.status)
+          ? 'PORT_CHARGES_PAID'
+          : payment.charge_type === 'DELIVERY_ORDER_APPLICATION' && next.status === 'WAITING_FOR_DO_PAYMENT'
+            ? 'DELIVERY_ORDER_PAYMENTS_DONE'
+            : next.status;
+      next = {
+        ...next,
+        status: status as FileStatus,
+        [config.flow]: { ...flow, payer: 'CLIENT', status: 'PAID', clientPaidAt: new Date(payment.paid_at), clientPaymentProofUrl: payment.proofUrl },
+        [config.paidAt]: new Date(payment.paid_at),
+        ...(payment.charge_type === 'DELIVERY_ORDER' ? { doChargesPaid: true } : {}),
+        ...(payment.charge_type === 'DELIVERY_ORDER_APPLICATION' ? { doPaymentRequestStatus: 'PAID', deliveryOrderPaymentsDoneAt: new Date(payment.paid_at) } : {}),
+        updatedAt: new Date(),
+      } as ShipmentFile;
+      changed = true;
+      if (flow.status !== 'PAID' && !state.activityLogs.some((log) => log.id === `shared-${payment.id}`)) {
+        addedLogs.push({
+          id: `shared-${payment.id}`, fileId: file.id, userId: payment.contact_person_id,
+          action: 'WORKFLOW_UPDATED', description: `${config.label} client payment confirmed; proof shared with file users`,
+          createdAt: new Date(payment.paid_at),
+        });
+      }
+    }
+    return next;
+  });
+  if (changed) {
+    state = { ...state, files, activityLogs: [...state.activityLogs, ...addedLogs] };
+    notify();
+  }
+}
+
+let paymentSyncRunning = false;
+export async function syncSharedClientPayments(user: { id: string }) {
+  if (paymentSyncRunning) return;
+  paymentSyncRunning = true;
+  try {
+    const response = await accountRequest<{ payments: SharedClientPayment[] }>('client-charge-payments');
+    const payments = [...response.payments];
+    const known = new Set(payments.map((payment) => `${payment.file_number}:${payment.client_id}:${payment.charge_type}`));
+    for (const file of state.files) {
+      if (file.contactPersonId !== user.id) continue;
+      for (const chargeType of Object.keys(sharedChargeFields) as SharedClientPayment['charge_type'][]) {
+        const config = sharedChargeFields[chargeType];
+        const flow = file[config.flow];
+        const key = `${file.fileNumber}:${file.clientId}:${chargeType}`;
+        if (known.has(key) || flow?.payer !== 'CLIENT' || !flow.clientPaidAt ||
+            !flow.clientPaymentProofUrl?.startsWith('data:') || !file[config.amount]) continue;
+        const result = await accountRequest<{ payment: SharedClientPayment }>('client-charge-payments', {
+          fileId: file.id, fileNumber: file.fileNumber, clientId: file.clientId,
+          contactPersonId: user.id, chargeType, amount: file[config.amount],
+          proofDataUrl: flow.clientPaymentProofUrl,
+          proofName: `${file.fileNumber}-${chargeType.toLowerCase()}-payment-proof.${proofExtension(flow.clientPaymentProofUrl)}`,
+        });
+        known.add(key);
+        payments.push(result.payment);
+      }
+    }
+    applySharedClientPayments(payments);
+  } finally {
+    paymentSyncRunning = false;
+  }
+}
 
 export const useFileStore = (): FileState => {
   const [, setTick] = useState(0);
@@ -332,9 +435,9 @@ export const useFileStore = (): FileState => {
       ].filter(Boolean);
       const declarationHandoffDescription = additionalData.declarationDoneAt
         ? newStatus === 'WAITING_FOR_PERMIT' || newStatus === 'WAITING_FOR_PERMITS'
-          ? 'Declaration complete - waiting for permits before Operations assignment'
+          ? 'Declaration completed - waiting for permits before Operations assignment'
           : newStatus === 'READY_FOR_OPERATIONS'
-            ? 'Declaration complete - file moved to Operations'
+            ? 'Declaration completed - file moved to Operations'
             : undefined
         : undefined;
       const description = sameStatus
@@ -626,6 +729,15 @@ export const useFileStore = (): FileState => {
       };
       notify();
       return newClient;
+    },
+
+    updateClient: (id, updates) => {
+      const updatedClient = state.clients.find(client => client.id === id);
+      if (!updatedClient) return undefined;
+      const nextClient = { ...updatedClient, ...updates, updatedAt: new Date() };
+      state = { ...state, clients: state.clients.map(client => client.id === id ? nextClient : client) };
+      notify();
+      return nextClient;
     },
 
     getClientById: (id) => {

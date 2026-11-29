@@ -32,7 +32,7 @@ import { useDriverStore } from '@/store/driverStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useUserManagementStore } from '@/store/userManagementStore';
 import type { User, DriverStatus, ShipmentFile } from '@/types';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -184,9 +184,9 @@ export function DriverManagementPage({ navigate }: DriverManagementPageProps) {
   };
 
   const stats = {
-    totalDrivers: drivers.length,
-    available: drivers.filter((d: User) => getDriverStatus(d.id) === 'AVAILABLE').length,
-    onJob: drivers.filter((d: User) => getDriverStatus(d.id) === 'ON_JOB').length,
+    totalDrivers: fleetDrivers.length,
+    available: fleetDrivers.filter((d: User) => getDriverStatus(d.id) === 'AVAILABLE').length,
+    onJob: fleetDrivers.filter((d: User) => getDriverStatus(d.id) === 'ON_JOB').length,
     pendingAssignments: readyForDelivery.filter((f: ShipmentFile) => !f.assignedDriverId).length,
   };
 
@@ -269,7 +269,7 @@ export function DriverManagementPage({ navigate }: DriverManagementPageProps) {
 
         <TabsContent value="drivers">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {drivers.map((driver: User) => (
+            {fleetDrivers.map((driver: User) => (
               <DriverCard
                 key={driver.id}
                 driver={driver}
@@ -287,7 +287,7 @@ export function DriverManagementPage({ navigate }: DriverManagementPageProps) {
         {(user?.role === 'hr_manager' || user?.role === 'transport_manager' || user?.role === 'administrator') && <TabsContent value="fleet">
           <Card>
             <CardHeader>
-              <CardTitle>{truckScope ? `${truckScope === 'SMALL' ? 'HR' : 'Transport'} Managed Fleet` : 'Company Fleet & Driver Accounts'}</CardTitle>
+              <CardTitle>{truckScope ? `${truckScope === 'SMALL' ? 'HR' : 'Transportation Manager'} Managed Fleet` : 'Company Fleet & Driver Accounts'}</CardTitle>
               <CardDescription>Maintain a driver account and the truck assigned to that account. Changes are saved on this device.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
@@ -299,7 +299,7 @@ export function DriverManagementPage({ navigate }: DriverManagementPageProps) {
                   <div className="space-y-1"><Label>Registration</Label><Input value={edit.truckRegistration as string} onChange={(event) => setFleetEdits((previous) => ({ ...previous, [driver.id]: { ...previous[driver.id], truckRegistration: event.target.value } }))} placeholder="e.g. T 123 ABC" /></div>
                   <div className="space-y-1"><Label>Make / model</Label><Input value={edit.truckMakeModel as string} onChange={(event) => setFleetEdits((previous) => ({ ...previous, [driver.id]: { ...previous[driver.id], truckMakeModel: event.target.value } }))} placeholder="Vehicle details" /></div>
                   <div className="space-y-1"><Label>Capacity</Label><Input value={edit.truckCapacity as string} onChange={(event) => setFleetEdits((previous) => ({ ...previous, [driver.id]: { ...previous[driver.id], truckCapacity: event.target.value } }))} placeholder="Capacity / tonnage" /></div>
-                  <Button onClick={() => { updateUser(driver.id, edit); setFleetEdits((previous) => { const next = { ...previous }; delete next[driver.id]; return next; }); toast.success(`Truck details saved for ${driver.name}`); }}>Save truck</Button>
+                  <Button onClick={() => { const size = edit.truckSize as User['truckSize']; updateUser(driver.id, { ...edit, department: size === 'SMALL' ? 'Human Resources' : 'Transportation' }); setFleetEdits((previous) => { const next = { ...previous }; delete next[driver.id]; return next; }); toast.success(`Truck details saved for ${driver.name}`); }}>Save truck</Button>
                 </div>;
               })}
               {!fleetDrivers.length && <p className="py-8 text-center text-sm text-slate-500">No driver accounts are available for this truck group.</p>}
@@ -347,7 +347,7 @@ export function DriverManagementPage({ navigate }: DriverManagementPageProps) {
                           </td>
                           <td className="py-4 px-4">
                             <Badge variant="secondary" className="bg-green-100 text-green-700">
-                              {getShipmentDisplayStatus(file).replace(/_/g, ' ')}
+                              {formatShipmentStatus(getShipmentDisplayStatus(file))}
                             </Badge>
                           </td>
                           <td className="py-4 px-4">

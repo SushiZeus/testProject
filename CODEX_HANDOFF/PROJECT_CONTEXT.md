@@ -1,6 +1,6 @@
 # DOW ELEF ERP project context
 
-Last updated: 2026-11-20
+Last updated: 2026-11-29
 
 ## Project layout
 
@@ -16,9 +16,15 @@ Last updated: 2026-11-20
 
 The app is a React + TypeScript + Vite frontend. Its seeded/demo records and browser storage are part of the local prototype; do not treat that as a production backend. The repository has an existing Git history on branch `main`. Inspect `git status` before changes because the working tree may contain ongoing user work.
 
+The Bank & Cash page is visible to Finance Manager, Cashier, and Administrator. It saves daily balances and a source-coded payment ledger in `localStorage` under `dowElefTreasuryV1`. User accounts and credential verifiers now live in the local SQLite database at `app/data/erp-accounts.sqlite` through the Vite account API. Other ERP data still uses browser storage; this is not a shared production backend. Back up the SQLite file with the project, and do not commit it.
+Client-confirmed Swissport, Port, and Delivery Order charge payments and their proofs are also stored in this SQLite database. The app refreshes those confirmations for matching shipment files every five seconds. The full shipment file store still uses browser storage; a browser profile must already have the file to display its synchronized payment status.
+
 ## Local development and checks
 
 Preferred startup: double-click `START_ERP_LOCAL.bat` in the repository root. This uses the correct `app/` working directory, launches Vite on port 5179, and opens the local page. It uses `node.exe` directly, avoiding the PowerShell `npm.ps1` execution-policy issue. A saved PyCharm configuration is in `.idea/runConfigurations/ERP_Local.xml`.
+
+Account database support uses Node's built-in SQLite module. The current local installation is Node 26. On first launch, the API seeds existing demo accounts and writes the database file under `app/data/`. Each user can change their password through the account menu; only the Administrator can inspect credential-change history or reset passwords. Previously registered browser accounts can be imported from Account Security while signed in as Administrator.
+The local login page has a collapsible test-account list. It obtains original test passwords from the local account API only while those passwords remain valid. Once a password changes or is reset, that account stays listed but the original password is hidden. Do not copy credential values into handoff notes.
 
 Run commands manually from `app/`:
 

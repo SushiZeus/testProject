@@ -22,15 +22,19 @@ import {
 } from '@/components/ui/select';
 import { useAuthStore } from '@/store/authStore';
 import { useUserManagementStore } from '@/store/userManagementStore';
-import type { User, UserRole } from '@/types';
+import { useFileStore } from '@/store/fileStore';
+import type { TruckSize, User, UserCategory, UserRole } from '@/types';
+import { getRoleCategory, getUserCategory } from '@/utils/userCategory';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 
 export function UserManagementPage() {
   const { user } = useAuthStore();
   const { registerUser, updateUser, deactivateUser, activateUser, getAllUsers } = useUserManagementStore();
+  const { clients } = useFileStore();
 
   const [registerDialogOpen, setRegisterDialogOpen] = useState(false);
+  const [registering, setRegistering] = useState(false);
   const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -40,8 +44,11 @@ export function UserManagementPage() {
     email: '',
     phone: '',
     role: 'documentation_officer' as UserRole,
-    department: 'Documentation',
+    userType: 'clerk' as UserCategory,
+    department: 'Operations',
+    truckSize: '' as TruckSize | '',
     password: '',
+    clientId: '',
   });
 
   const [editForm, setEditForm] = useState({
@@ -49,7 +56,10 @@ export function UserManagementPage() {
     email: '',
     phone: '',
     role: 'documentation_officer' as UserRole,
-    department: 'Documentation',
+    userType: 'clerk' as UserCategory,
+    department: 'Operations',
+    truckSize: '' as TruckSize | '',
+    clientId: '',
   });
 
   const allUsers = getAllUsers();
@@ -66,7 +76,7 @@ export function UserManagementPage() {
   };
 
   const roleOptions: { value: UserRole; label: string; department: string }[] = [
-    { value: 'documentation_officer', label: 'Documentation Officer', department: 'Documentation' },
+    { value: 'documentation_officer', label: 'Documentation Officer', department: 'Operations' },
     { value: 'declaration_manager', label: 'Declaration Manager', department: 'Declaration' },
     { value: 'declarant', label: 'Declarant', department: 'Declaration' },
     { value: 'operations_manager', label: 'Operations Manager', department: 'Operations' },
@@ -74,21 +84,23 @@ export function UserManagementPage() {
     { value: 'permits_clerk', label: 'Permits Clerk', department: 'Operations' },
     { value: 'shipping_line_clerk', label: 'Shipping Line Clerk', department: 'Operations' },
     { value: 'delivery_clerk', label: 'Delivery Clerk', department: 'Operations' },
-    { value: 'transport_manager', label: 'Transport Manager', department: 'Transport' },
-    { value: 'driver', label: 'Driver', department: 'Transport' },
+    { value: 'transport_manager', label: 'Transportation Manager', department: 'Transportation' },
+    { value: 'driver', label: 'Driver', department: 'Human Resources' },
     { value: 'finance_manager', label: 'Finance Manager', department: 'Finance' },
     { value: 'cashier', label: 'Cashier', department: 'Finance' },
     { value: 'accounts_clerk', label: 'Accounts Clerk', department: 'Finance' },
-    { value: 'hr_manager', label: 'HR Manager', department: 'HR' },
-    { value: 'commercial_manager', label: 'Commercial Manager', department: 'Management' },
-    { value: 'coo', label: 'COO', department: 'Management' },
-    { value: 'managing_director', label: 'Managing Director', department: 'Management' },
-    { value: 'contact_person', label: 'Contact Person', department: 'Client Services' },
-    { value: 'administrator', label: 'Administrator', department: 'IT' },
+    { value: 'hr_manager', label: 'HR Manager', department: 'Human Resources' },
+    { value: 'commercial_manager', label: 'Commercial Manager', department: 'Commercial' },
+    { value: 'coo', label: 'COO', department: 'Operations' },
+    { value: 'managing_director', label: 'Managing Director', department: 'Commercial' },
+    { value: 'customer', label: 'Customer', department: 'Customer care' },
+    { value: 'contact_person', label: 'Contact Person', department: 'Customer care' },
+    { value: 'administrator', label: 'Administrator', department: 'Human Resources' },
   ];
+  const departmentOptions = ['Declaration', 'Operations', 'Transportation', 'Commercial', 'Finance', 'Human Resources', 'Customer care'];
 
-  const handleRegister = () => {
-    if (!user) return;
+  const handleRegister = async () => {
+    if (!user || !['hr_manager', 'administrator'].includes(user.role)) return;
 
     if (!registerForm.name.trim()) {
       toast.error('Please enter user name');
@@ -115,9 +127,27 @@ export function UserManagementPage() {
       return;
     }
 
+    if (registerForm.role === 'driver' && !registerForm.truckSize) {
+      toast.error('Choose whether this driver operates a small truck or big truck');
+      return;
+    }
+
+    const clientAccount = ['contact_person', 'customer'].includes(registerForm.role)
+      ? clients.find((client) => client.email?.trim().toLowerCase() === registerForm.email.trim().toLowerCase())
+      : undefined;
+    if (['contact_person', 'customer'].includes(registerForm.role) && !clientAccount) {
+      toast.error('Create or update the client record so its email matches this account username');
+      return;
+    }
+
+    if (registering) return;
+    setRegistering(true);
     try {
-      const newUser = registerUser({
+      const newUser = await registerUser({
         ...registerForm,
+        truckSize: registerForm.role === 'driver' ? registerForm.truckSize as TruckSize : undefined,
+        department: registerForm.role === 'driver' ? (registerForm.truckSize === 'SMALL' ? 'Human Resources' : 'Transportation') : registerForm.department,
+        clientId: clientAccount?.id,
         createdBy: user.id,
       });
 
@@ -128,42 +158,62 @@ export function UserManagementPage() {
         email: '',
         phone: '',
         role: 'documentation_officer',
-        department: 'Documentation',
+        userType: 'clerk',
+        department: 'Operations',
+        truckSize: '',
         password: '',
+        clientId: '',
       });
     } catch (error: any) {
       toast.error(error.message || 'Failed to register user');
+    } finally {
+      setRegistering(false);
     }
   };
 
-  const handleEdit = () => {
-    if (!selectedUser) return;
+  const handleEdit = async () => {
+    if (!selectedUser || !user || !['hr_manager', 'administrator'].includes(user.role)) return;
 
     if (!editForm.name.trim()) {
       toast.error('Please enter user name');
       return;
     }
 
-    updateUser(selectedUser.id, {
+    if (['contact_person', 'customer'].includes(editForm.role) && !editForm.clientId) {
+      toast.error('Assign this account to a client');
+      return;
+    }
+
+    if (editForm.role === 'driver' && !editForm.truckSize) {
+      toast.error('Classify this driver as a small truck or big truck driver');
+      return;
+    }
+
+    try {
+    await updateUser(selectedUser.id, {
       name: editForm.name,
       phone: editForm.phone,
       role: editForm.role,
-      department: editForm.department,
+      userType: editForm.userType,
+      department: editForm.role === 'driver' ? (editForm.truckSize === 'SMALL' ? 'Human Resources' : 'Transportation') : editForm.department,
+      truckSize: editForm.role === 'driver' ? editForm.truckSize as TruckSize : undefined,
+      clientId: ['contact_person', 'customer'].includes(editForm.role) ? editForm.clientId : undefined,
     });
 
     toast.success('User updated successfully');
     setEditDialogOpen(false);
     setSelectedUser(null);
+    } catch (error: any) { toast.error(error.message || 'Could not update user'); }
   };
 
-  const handleDeactivate = (userId: string) => {
-    deactivateUser(userId);
-    toast.success('User deactivated');
+  const handleDeactivate = async (userId: string) => {
+    try { await deactivateUser(userId); toast.success('User deactivated'); }
+    catch (error: any) { toast.error(error.message || 'Could not deactivate user'); }
   };
 
-  const handleActivate = (userId: string) => {
-    activateUser(userId);
-    toast.success('User activated');
+  const handleActivate = async (userId: string) => {
+    try { await activateUser(userId); toast.success('User activated'); }
+    catch (error: any) { toast.error(error.message || 'Could not activate user'); }
   };
 
   const openEditDialog = (userToEdit: User) => {
@@ -173,21 +223,36 @@ export function UserManagementPage() {
       email: userToEdit.email,
       phone: userToEdit.phone || '',
       role: userToEdit.role,
-      department: userToEdit.department || '',
+      userType: getUserCategory(userToEdit),
+      department: departmentOptions.includes(userToEdit.department || '') ? userToEdit.department! : roleOptions.find((option) => option.value === userToEdit.role)?.department || 'Operations',
+      truckSize: userToEdit.truckSize || '',
+      clientId: userToEdit.clientId || '',
     });
     setEditDialogOpen(true);
   };
 
   const handleRoleChange = (role: UserRole, isEdit: boolean = false) => {
-    const roleOption = roleOptions.find(r => r.value === role);
-    if (roleOption) {
-      if (isEdit) {
-        setEditForm({ ...editForm, role, department: roleOption.department });
-      } else {
-        setRegisterForm({ ...registerForm, role, department: roleOption.department });
-      }
+    const configuredDepartment = roleOptions.find((option) => option.value === role)?.department || 'Operations';
+    if (isEdit) {
+      const truckSize = role === 'driver' ? editForm.truckSize : '';
+      setEditForm({ ...editForm, role, truckSize, department: role === 'driver' && truckSize ? (truckSize === 'SMALL' ? 'Human Resources' : 'Transportation') : role === 'driver' ? 'Human Resources' : configuredDepartment, clientId: ['contact_person', 'customer'].includes(role) ? editForm.clientId : '' });
+    } else {
+      const truckSize = role === 'driver' ? registerForm.truckSize : '';
+      setRegisterForm({ ...registerForm, role, truckSize, department: role === 'driver' && truckSize ? (truckSize === 'SMALL' ? 'Human Resources' : 'Transportation') : role === 'driver' ? 'Human Resources' : configuredDepartment, clientId: '' });
     }
   };
+
+  const handleCategoryChange = (userType: UserCategory, isEdit = false) => {
+    const firstRole = roleOptions.find((option) => getRoleCategory(option.value) === userType);
+    if (!firstRole) return;
+    if (isEdit) {
+      setEditForm({ ...editForm, userType, role: firstRole.value, department: firstRole.department, clientId: '' });
+    } else {
+      setRegisterForm({ ...registerForm, userType, role: firstRole.value, department: firstRole.department, clientId: '' });
+    }
+  };
+
+  if (!user || !['hr_manager', 'administrator'].includes(user.role)) return null;
 
   return (
     <div className="space-y-6">
@@ -290,16 +355,20 @@ export function UserManagementPage() {
                               {u.name.charAt(0).toUpperCase()}
                             </span>
                           </div>
-                          <p className="font-medium">{u.name}</p>
+                          <div><p className="font-medium">{u.name}</p><p className="text-xs text-slate-500">Created {new Date(u.createdAt).toLocaleDateString()}{u.createdBy ? ` by ${allUsers.find((creator) => creator.id === u.createdBy)?.name || 'a former user'}` : ''}</p></div>
                         </div>
                       </td>
                       <td className="py-4 px-4">
                         <p className="text-sm">{u.email}</p>
                       </td>
                       <td className="py-4 px-4">
-                        <Badge variant="secondary" className="bg-purple-100 text-purple-700">
-                          {u.role.replace(/_/g, ' ')}
-                        </Badge>
+                        <div className="space-y-1">
+                          <Badge variant="secondary" className="bg-purple-100 text-purple-700">
+                            {u.role === 'transport_manager' ? 'Transportation Manager' : u.role.replace(/_/g, ' ')}
+                          </Badge>
+                          {u.role === 'driver' && <Badge variant="outline" className="ml-1">{u.truckSize ? `${u.truckSize} truck` : 'Class required'}</Badge>}
+                          {u.role === 'contact_person' && u.clientId && <p className="text-xs text-gray-500">{clients.find((client) => client.id === u.clientId)?.name || 'Client unavailable'}</p>}
+                        </div>
                       </td>
                       <td className="py-4 px-4">
                         <p className="text-sm">{u.department}</p>
@@ -361,8 +430,8 @@ export function UserManagementPage() {
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>Register New User</DialogTitle>
-            <DialogDescription>
-              Create a new user account with role and department assignment
+              <DialogDescription>
+              Create an individual account and assign its access category, system role, and department.
             </DialogDescription>
           </DialogHeader>
 
@@ -378,7 +447,7 @@ export function UserManagementPage() {
               </div>
 
               <div className="space-y-2">
-                <Label>Email Address *</Label>
+                <Label>Username / Email *</Label>
                 <Input
                   type="email"
                   placeholder="john.doe@company.com"
@@ -411,6 +480,17 @@ export function UserManagementPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
+                <Label>User Type *</Label>
+                <Select value={registerForm.userType} onValueChange={(value) => handleCategoryChange(value as UserCategory)}>
+                  <SelectTrigger><SelectValue placeholder="Select user type" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="clerk">Clerk</SelectItem>
+                    <SelectItem value="manager">Manager</SelectItem>
+                    <SelectItem value="customer">Customer</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
                 <Label>Role *</Label>
                 <Select
                   value={registerForm.role}
@@ -420,7 +500,7 @@ export function UserManagementPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {roleOptions.map((option) => (
+                    {roleOptions.filter((option) => getRoleCategory(option.value) === registerForm.userType).map((option) => (
                       <SelectItem key={option.value} value={option.value}>
                         {option.label}
                       </SelectItem>
@@ -431,13 +511,20 @@ export function UserManagementPage() {
 
               <div className="space-y-2">
                 <Label>Department *</Label>
-                <Input
-                  value={registerForm.department}
-                  onChange={(e) => setRegisterForm({ ...registerForm, department: e.target.value })}
-                  disabled
-                  className="bg-gray-50"
-                />
+                <Select value={registerForm.department} onValueChange={(department) => setRegisterForm({ ...registerForm, department })} disabled={registerForm.role === 'driver' || registerForm.role === 'transport_manager'}>
+                  <SelectTrigger><SelectValue placeholder="Select department" /></SelectTrigger>
+                  <SelectContent>{departmentOptions.map((department) => <SelectItem key={department} value={department}>{department}</SelectItem>)}</SelectContent>
+                </Select>
+                {registerForm.role === 'driver' && <p className="text-xs text-slate-500">Driver department is assigned from truck class: Small → Human Resources; Big → Transportation.</p>}
+                {registerForm.role === 'transport_manager' && <p className="text-xs text-slate-500">Transportation Manager owns the Transportation department.</p>}
               </div>
+              {registerForm.role === 'driver' && <div className="space-y-2">
+                <Label>Driver truck class *</Label>
+                <Select value={registerForm.truckSize} onValueChange={(truckSize) => setRegisterForm({ ...registerForm, truckSize: truckSize as TruckSize, department: truckSize === 'SMALL' ? 'Human Resources' : 'Transportation' })}>
+                  <SelectTrigger><SelectValue placeholder="Select truck class" /></SelectTrigger>
+                  <SelectContent><SelectItem value="SMALL">Small truck driver · HR</SelectItem><SelectItem value="BIG">Big truck driver · Transportation</SelectItem></SelectContent>
+                </Select>
+              </div>}
             </div>
 
             <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
@@ -457,7 +544,7 @@ export function UserManagementPage() {
             <Button variant="outline" onClick={() => setRegisterDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleRegister}>
+            <Button onClick={handleRegister} disabled={registering}>
               <Plus className="w-4 h-4 mr-2" />
               Register User
             </Button>
@@ -507,6 +594,17 @@ export function UserManagementPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
+                <Label>User Type *</Label>
+                <Select value={editForm.userType} onValueChange={(value) => handleCategoryChange(value as UserCategory, true)}>
+                  <SelectTrigger><SelectValue placeholder="Select user type" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="clerk">Clerk</SelectItem>
+                    <SelectItem value="manager">Manager</SelectItem>
+                    <SelectItem value="customer">Customer</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-2">
                 <Label>Role *</Label>
                 <Select
                   value={editForm.role}
@@ -516,7 +614,7 @@ export function UserManagementPage() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {roleOptions.map((option) => (
+                    {roleOptions.filter((option) => getRoleCategory(option.value) === editForm.userType).map((option) => (
                       <SelectItem key={option.value} value={option.value}>
                         {option.label}
                       </SelectItem>
@@ -527,14 +625,34 @@ export function UserManagementPage() {
 
               <div className="space-y-2">
                 <Label>Department *</Label>
-                <Input
-                  value={editForm.department}
-                  onChange={(e) => setEditForm({ ...editForm, department: e.target.value })}
-                  disabled
-                  className="bg-gray-50"
-                />
+                <Select value={editForm.department} onValueChange={(department) => setEditForm({ ...editForm, department })} disabled={editForm.role === 'driver' || editForm.role === 'transport_manager'}>
+                  <SelectTrigger><SelectValue placeholder="Select department" /></SelectTrigger>
+                  <SelectContent>{departmentOptions.map((department) => <SelectItem key={department} value={department}>{department}</SelectItem>)}</SelectContent>
+                </Select>
+                {editForm.role === 'driver' && <p className="text-xs text-slate-500">Department follows truck class: Small → Human Resources; Big → Transportation.</p>}
+                {editForm.role === 'transport_manager' && <p className="text-xs text-slate-500">Transportation Manager owns the Transportation department.</p>}
               </div>
+              {editForm.role === 'driver' && <div className="space-y-2">
+                <Label>Driver truck class *</Label>
+                <Select value={editForm.truckSize} onValueChange={(truckSize) => setEditForm({ ...editForm, truckSize: truckSize as TruckSize, department: truckSize === 'SMALL' ? 'Human Resources' : 'Transportation' })}>
+                  <SelectTrigger><SelectValue placeholder="Classify driver" /></SelectTrigger>
+                  <SelectContent><SelectItem value="SMALL">Small truck driver · HR</SelectItem><SelectItem value="BIG">Big truck driver · Transportation</SelectItem></SelectContent>
+                </Select>
+              </div>}
             </div>
+
+            {['contact_person', 'customer'].includes(editForm.role) && (
+              <div className="space-y-2">
+                <Label>Client access assignment *</Label>
+                <Select value={editForm.clientId} onValueChange={(clientId) => setEditForm({ ...editForm, clientId })}>
+                  <SelectTrigger><SelectValue placeholder="Select client" /></SelectTrigger>
+                  <SelectContent>
+                    {clients.filter((client) => client.isActive).map((client) => <SelectItem key={client.id} value={client.id}>{client.name}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-gray-500">This account can access only shipment files for the assigned client; contact persons must also be explicitly selected on each shipment.</p>
+              </div>
+            )}
           </div>
 
           <DialogFooter>

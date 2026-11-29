@@ -25,6 +25,7 @@ import {
 import { useAuthStore } from '@/store/authStore';
 import { useLeaveStore, calculateWorkingDays } from '@/store/leaveStore';
 import { useNotificationStore } from '@/store/notificationStore';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import type { LeaveRequest, LeaveType } from '@/types';
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
@@ -125,13 +126,13 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
     });
 
     // Notify HR Manager
-    addNotification({
-      userId: '13', // HR Manager ID from mockData
+    getManagedUsersSnapshot().filter((candidate) => candidate.role === 'hr_manager' && candidate.isActive).forEach((candidate) => addNotification({
+      userId: candidate.id,
       title: 'New Leave Request',
       message: `${user.name} has requested ${numberOfDays} days of ${requestForm.leaveType.toLowerCase()} leave`,
       type: 'info',
       link: '/leave-management',
-    });
+    }));
 
     toast.success(`Leave request ${newRequest.requestNumber} submitted successfully`);
     setRequestDialogOpen(false);

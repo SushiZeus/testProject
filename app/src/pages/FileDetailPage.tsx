@@ -46,12 +46,14 @@ import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatuses, getShipmentPendingActions, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, getShipmentPendingActions, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
 import { getFileProgress } from '@/utils/fileProgress';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
 import { getDeliveryDisplayStatus, isDeliveryKeyDocument } from '@/utils/delivery';
+import { FileCommunicationPanel } from '@/components/FileCommunicationPanel';
+import { Progress } from '@/components/ui/progress';
 
 interface TimelineItemProps {
   status: string;
@@ -179,7 +181,13 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
   const [uploadedFiles, setUploadedFiles] = useState<File[]>([]);
   const [selectedDocType, setSelectedDocType] = useState<string>('other');
 
-  const file = fileId ? getFileById(fileId) : null;
+  const requestedFile = fileId ? getFileById(fileId) : null;
+  const file = user?.role === 'contact_person' && requestedFile &&
+    (requestedFile.contactPersonId !== user.id || requestedFile.clientId !== user.clientId)
+    ? null
+    : user?.role === 'customer' && requestedFile && requestedFile.clientId !== user.clientId
+      ? null
+      : requestedFile;
   useEffect(() => {
     if (fileId && user?.id) markFileNotificationsAsRead(fileId, user.id);
   }, [fileId, user?.id]);
@@ -214,6 +222,9 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
       ['Delivery Order Payment Invoice', file.doPaymentRequestInvoiceUrl], ['Delivery Order Charges Invoice', file.doChargesInvoiceUrl],
       ['Port Charges Invoice', file.portChargesInvoiceUrl], ['Port Charges', file.portChargesUrl],
       ['Swissport Charges', file.swissportChargesUrl], ['Cargo Verification Form', file.cargoVerificationDocumentUrl],
+      ['Port Charges Client Payment Proof', file.portChargesPayment?.clientPaymentProofUrl],
+      ['Swissport Client Payment Proof', file.swissportChargesPayment?.clientPaymentProofUrl],
+      ['Delivery Order Client Payment Proof', file.deliveryOrderApplicationPayment?.clientPaymentProofUrl],
       ['Swissport Authorization', file.swissportAuthorizationUrl], ['Shipping Line Authorization', file.shippingLineAuthorizationUrl],
       ['Customs Authorization', file.customsAuthorizationUrl], ['TBS Authorization', file.tbsAuthorizationUrl],
       ...((file.requiredPermits || []).flatMap((permit) => [
@@ -266,6 +277,19 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
         </Button>
       </div>
     );
+  }
+
+  if (user?.role === 'customer') {
+    const progress = getFileProgress(file);
+    return <div className="mx-auto w-full max-w-4xl space-y-5">
+      <Button variant="outline" size="sm" onClick={() => navigate('dashboard')}><ArrowLeft className="mr-2 h-4 w-4" />Back to my shipments</Button>
+      <Card><CardHeader><CardTitle className="flex flex-wrap items-center gap-3">{file.fileNumber}<Badge variant="secondary">{formatShipmentStatus(getShipmentDisplayStatus(file))}</Badge></CardTitle><CardDescription>{file.client?.name} · {file.shipmentType} · {file.transportMode}</CardDescription></CardHeader>
+        <CardContent className="space-y-5"><div><div className="mb-2 flex justify-between text-sm"><span>Shipment progress</span><span>{progress.percent}%</span></div><Progress value={progress.percent} /><p className="mt-2 text-xs text-slate-500">{progress.nextStage ? `Next stage: ${progress.nextStage}` : 'Shipment completed'}</p></div>
+          <div className="space-y-2"><h2 className="font-semibold text-slate-900">Current shipment status</h2><div className="flex flex-wrap gap-2">{getShipmentDisplayStatuses(file).map((status) => <Badge key={status} variant="secondary">{formatShipmentStatus(status)}</Badge>)}</div></div>
+        </CardContent>
+      </Card>
+      <FileCommunicationPanel file={file} />
+    </div>;
   }
 
   const shipmentStatuses = isDeliveryClerk
@@ -333,7 +357,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
               <h1 className="text-2xl font-bold text-gray-900">{file.fileNumber}</h1>
               {shipmentStatuses.map((status) => (
                 <Badge key={status} className={cn(statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))}>
-                  {status.replace(/_/g, ' ')}
+                  {formatShipmentStatus(status)}
                 </Badge>
               ))}
             </div>
@@ -379,6 +403,8 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
           </div>
         </CardContent>
       </Card>}
+
+      <FileCommunicationPanel file={file} />
 
       {!isDeliveryClerk && <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <PermitPaymentPanel file={file} />
@@ -841,7 +867,7 @@ export function FileDetailPage({ fileId, navigate }: FileDetailPageProps) {
               <div className="flex flex-wrap gap-2">
                 {shipmentStatuses.map((status) => (
                   <Badge key={status} className={cn('text-sm', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))}>
-                    {status.replace(/_/g, ' ')}
+                    {formatShipmentStatus(status)}
                   </Badge>
                 ))}
               </div>

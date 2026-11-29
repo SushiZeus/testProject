@@ -167,7 +167,7 @@ The DOW ELEF Shipment Management System is a comprehensive enterprise solution f
 ## 🔧 Development
 
 ### Prerequisites:
-- Node.js 18.18.0+ (20.19+ recommended)
+- Node.js 26+ for the local SQLite account database
 - npm or yarn
 
 ### Build:
@@ -182,6 +182,8 @@ npm run build
 cd app
 npm run dev
 ```
+
+The local server saves user accounts and credential-change history in `app/data/erp-accounts.sqlite`. Back up that database file with the project. Sign in as Administrator and open **Credential Audit** to review account activity or import accounts created in this browser before the database was added. Each user can change their own password from the account menu. The login page shows original test passwords while they remain valid; changed passwords are stored as salted verifiers and cannot be viewed in the app.
 
 ### Run Production Preview:
 ```bash

@@ -8,10 +8,13 @@ import { useAuthStore } from '@/store/authStore';
 import { useDocumentStore } from '@/store/documentStore';
 import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
-import { mockUsers } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import type { DeclarationPaymentFlow, ShipmentFile, UserRole } from '@/types';
 import { getDeclarationPaymentContactIds, isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { toast } from 'sonner';
+import { PaymentSourceField } from '@/components/PaymentSourceField';
+import { recordTreasuryEntry } from '@/store/treasuryStore';
+import type { FundingSource } from '@/types';
 
 interface Props {
   file: ShipmentFile;
@@ -25,6 +28,8 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const { addNotification } = useNotificationStore();
   const [comment, setComment] = useState('');
   const [proofFile, setProofFile] = useState<File | null>(null);
+  const [paymentSource, setPaymentSource] = useState<FundingSource | ''>('');
+  const [paymentAmount, setPaymentAmount] = useState('');
   const [payerChoice, setPayerChoice] = useState<'CLIENT' | 'OFFICE' | ''>('');
   const isTax = kind === 'TAX';
   const title = isTax ? 'Tax' : 'Wharfage';
@@ -52,7 +57,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const status = flow.status;
 
   const notifyRole = (role: UserRole, message: string, type: 'info' | 'success' | 'warning' = 'info') => {
-    const users = mockUsers.filter((candidate) => candidate.role === role && candidate.isActive);
+    const users = getManagedUsersSnapshot().filter((candidate) => candidate.role === role && candidate.isActive);
     users.forEach((candidate) => addNotification({
       userId: candidate.id,
       title: `${title} payment ${type === 'warning' ? 'needs action' : 'update'}`,
@@ -174,9 +179,17 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   const markPaid = (method: 'client' | 'finance' | 'cashier', proofUrl?: string) => {
     if (!user) return;
     const at = new Date();
+    const officePayment = method === 'finance' || method === 'cashier';
+    const amount = Number(paymentAmount);
+    if (officePayment) {
+      if (!paymentSource) throw new Error('Select bank or cash before confirming payment');
+      if (!Number.isFinite(amount) || amount <= 0) throw new Error('Enter the tax or wharfage amount paid');
+      recordTreasuryEntry({ sourceKey: `declaration:${file.id}:${kind}`, source: paymentSource, direction: 'OUT', amount, description: `${title} · ${file.fileNumber}`, fileId: file.id, recordedBy: user.id });
+    }
     const nextFlow: DeclarationPaymentFlow = {
       ...flow,
       status: 'PAID',
+      ...(officePayment ? { paymentSource: paymentSource as FundingSource, amount } : {}),
       ...(method === 'finance' ? { financePaidBy: user.id, financePaidAt: at } : {}),
       ...(method === 'cashier' ? { cashierPaidBy: user.id, cashierPaidAt: at } : {}),
       ...(proofUrl ? method === 'finance' ? { financePaymentProofUrl: proofUrl } : method === 'cashier' ? { cashierPaymentProofUrl: proofUrl } : {} : {}),
@@ -223,8 +236,8 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         toast.success(action === 'queue' ? `${title} queued for payments` : `${title} approved for Cashier`);
       }
       setProofFile(null);
-    } catch {
-      toast.error('Could not save payment proof. Try a smaller file.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save payment proof');
     }
   };
 
@@ -234,8 +247,8 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       const proof = proofFile ? await uploadOfficeProof(proofFile) : undefined;
       markPaid('cashier', proof?.fileUrl);
       setProofFile(null);
-    } catch {
-      toast.error('Could not save payment proof. Try a smaller file.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save payment proof');
     }
   };
 
@@ -330,12 +343,13 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false)}>Reject</Button></div></div>
       )}
       {(status === 'OFFICE_PENDING_FINANCE' || status === 'OFFICE_ON_QUEUE') && user?.role === 'finance_manager' && (
-        <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => financeAction('queue')}>Queue for payments</Button><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => financeAction('paid')}>Paid</Button><Button size="sm" onClick={() => financeAction('cashier')}>Approved for cashier</Button></div></div>
+        <div className="space-y-2"><PaymentSourceField id={`${file.id}-${kind}-finance-source`} value={paymentSource} onChange={setPaymentSource} /><Label>Amount paid (TZS) *</Label><input className="h-10 w-full rounded-md border border-slate-300 px-3" type="number" min="0" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} /><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => financeAction('queue')}>Queue for payments</Button><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => financeAction('paid')}>Paid</Button><Button size="sm" onClick={() => financeAction('cashier')}>Approved for cashier</Button></div></div>
       )}
       {status === 'OFFICE_ON_QUEUE' && user?.role === 'cashier' && <p className="text-amber-800">This request is queued and visible to Cashier, but payment is disabled until Finance Manager approves it for cashier.</p>}
-      {status === 'OFFICE_READY_FOR_CASHIER' && user?.role === 'cashier' && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={cashierPays}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment done</Button></div>}
+      {status === 'OFFICE_READY_FOR_CASHIER' && user?.role === 'cashier' && <div className="space-y-2"><PaymentSourceField id={`${file.id}-${kind}-cashier-source`} value={paymentSource} onChange={setPaymentSource} /><Label>Amount paid (TZS) *</Label><input className="h-10 w-full rounded-md border border-slate-300 px-3" type="number" min="0" value={paymentAmount} onChange={(event) => setPaymentAmount(event.target.value)} /><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={cashierPays}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment done</Button></div>}
       {status === 'PAID' && ((user?.role === 'finance_manager' && !flow.financePaymentProofUrl) || (user?.role === 'cashier' && !flow.cashierPaymentProofUrl)) && <div className="space-y-2"><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" variant="outline" disabled={!proofFile} onClick={attachPaidProof}>Attach proof of payment</Button></div>}
       {status === 'PAID' && <p className="text-green-700">{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'} confirmed.</p>}
+      {status === 'PAID' && flow.paymentSource && <p className="text-xs text-slate-600">Office paid TZS {(flow.amount || 0).toLocaleString()} from {flow.paymentSource.toLowerCase()}.</p>}
     </section>
   );
 }

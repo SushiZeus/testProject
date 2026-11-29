@@ -86,7 +86,7 @@ const formatFileSize = (bytes: number): string => {
 
 export function DocumentsPage({ navigate }: DocumentsPageProps) {
   const { user } = useAuthStore();
-  const { getUserAccessibleDocuments, searchDocuments } = useDocumentStore();
+  const { getUserAccessibleDocuments } = useDocumentStore();
   const { files } = useFileStore();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -113,9 +113,7 @@ export function DocumentsPage({ navigate }: DocumentsPageProps) {
     let docs = allDocuments;
 
     if (searchQuery) {
-      docs = user?.role === 'delivery_clerk'
-        ? docs.filter((doc) => `${doc.originalName} ${doc.description || ''}`.toLowerCase().includes(searchQuery.toLowerCase()))
-        : searchDocuments(searchQuery);
+      docs = docs.filter((doc) => `${doc.originalName} ${doc.description || ''} ${doc.tags.join(' ')} ${doc.extractedText || ''}`.toLowerCase().includes(searchQuery.toLowerCase()));
     }
 
     if (selectedCategory !== 'all') {
@@ -127,7 +125,7 @@ export function DocumentsPage({ navigate }: DocumentsPageProps) {
     }
 
     return docs;
-  }, [allDocuments, searchQuery, selectedCategory, selectedFileType, searchDocuments, user?.role]);
+  }, [allDocuments, searchQuery, selectedCategory, selectedFileType]);
 
   // Get statistics
   const stats = useMemo(() => {

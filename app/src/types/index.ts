@@ -18,12 +18,16 @@ export type UserRole =
   | 'hr_manager'
   | 'driver'
   | 'contact_person'
+  | 'customer'
   | 'administrator';
 
+export type UserCategory = 'clerk' | 'manager' | 'customer';
+
 // Shipment Types
-export type ShipmentType = 'IMPORT' | 'EXPORT' | 'TRANSSHIPMENT' | 'TRANSIT';
+export type ShipmentType = 'IMPORT' | 'EXPORT' | 'TRANSSHIPMENT' | 'TRANSIT' | 'RE-EXPORT' | 'POST ENTRY';
 export type ShipmentChargeType = 'PORT' | 'SWISSPORT' | 'DELIVERY_ORDER' | 'DELIVERY_ORDER_APPLICATION';
 export type ShipmentChargePayer = 'CLIENT' | 'OFFICE';
+export type FundingSource = 'BANK' | 'CASH';
 export type ShipmentChargePaymentStatus =
   | 'PENDING_CONTACT_PERSON'
   | 'CLIENT_PAYMENT_PENDING'
@@ -40,6 +44,8 @@ export interface ShipmentChargePaymentFlow {
   requestedAt?: Date;
   payer?: ShipmentChargePayer;
   status?: ShipmentChargePaymentStatus;
+  paymentSource?: FundingSource;
+  amount?: number;
   clientPaymentProofUrl?: string;
   clientPaidAt?: Date;
   operationsComment?: string;
@@ -75,6 +81,8 @@ export interface DeclarationPaymentFlow {
   requestedAt?: Date;
   status?: DeclarationPaymentStatus;
   payer?: ShipmentChargePayer;
+  paymentSource?: FundingSource;
+  amount?: number;
   declarationManagerComment?: string;
   declarationManagerReviewedBy?: string;
   declarationManagerReviewedAt?: Date;
@@ -162,6 +170,12 @@ export type FileStatus =
   | 'PERMITS_DONE'
   | 'RELEASE_ORDER_UPLOADED'
   | 'RELEASE_ORDER_RECEIVED' // NEW: When release order is uploaded
+  | 'DELIVERY_ORDER_UPLOADED'
+  | 'PERMITS_UPLOADED'
+  | 'TAX_PAID'
+  | 'WHARFAGE_PAID'
+  | 'DELIVERY_ORDER_PAYMENT_PAID'
+  | 'DELIVERY_ORDER_CHARGES_PAID'
   | 'WAITING_FOR_DELIVERY_ORDER'
   | 'PROCESSING_DELIVERY_ORDER'
   | 'WAITING_FOR_DO_PAYMENT'
@@ -235,8 +249,10 @@ export interface User {
   email: string;
   name: string;
   role: UserRole;
+  userType?: UserCategory;
   department?: string;
   phone?: string;
+  clientId?: string;
   truckSize?: TruckSize;
   truckRegistration?: string;
   truckMakeModel?: string;
@@ -245,15 +261,38 @@ export interface User {
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
+  createdBy?: string;
 }
 
 // Client Interface
+export interface ClientKyc {
+  businessRegistrationNumber: string;
+  businessType: string;
+  countryOfRegistration: string;
+  registeredAddress: string;
+  businessActivity: string;
+  website?: string;
+  primaryContactName: string;
+  primaryContactTitle: string;
+  primaryContactMobile: string;
+  primaryContactEmail: string;
+  beneficialOwners: string;
+  sourceOfFunds: string;
+  additionalNotes?: string;
+}
+
 export interface Client {
   id: string;
   name: string;
   mobile: string;
   email?: string;
   tin: string;
+  tinCertificateUrl?: string;
+  tinCertificateName?: string;
+  tinCertificateDocumentId?: string;
+  kyc?: ClientKyc;
+  kycCompletedAt?: Date;
+  kycCompletedBy?: string;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -626,6 +665,7 @@ export interface PettyCashRequest {
   cashier?: User;
   paidAt?: Date;
   paymentReference?: string;
+  paymentSource?: FundingSource;
   
   createdAt: Date;
   updatedAt: Date;
@@ -698,6 +738,17 @@ export interface ActivityLog {
   description: string;
   oldStatus?: FileStatus;
   newStatus?: FileStatus;
+  createdAt: Date;
+}
+
+export interface ClientMessage {
+  id: string;
+  fileId: string;
+  clientId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  body: string;
   createdAt: Date;
 }
 

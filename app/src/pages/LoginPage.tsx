@@ -1,5 +1,5 @@
 import { BrandLogo } from '@/components/BrandLogo';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { 
   Mail, Lock, UserCircle, Eye, EyeOff 
 } from 'lucide-react';
@@ -14,7 +14,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useAuthStore } from '@/store/authStore';
-import { userCredentials } from '@/data/mockData';
+import { accountRequest } from '@/utils/accountApi';
 import type { UserRole } from '@/types';
 import { toast } from 'sonner';
 
@@ -37,12 +37,21 @@ const roles: { value: UserRole; label: string }[] = [
   { value: 'hr_manager', label: 'HR Manager' },
   { value: 'driver', label: 'Driver' },
   { value: 'contact_person', label: 'Contact Person' },
+  { value: 'customer', label: 'Customer' },
   { value: 'administrator', label: 'Administrator' },
 ];
 
 interface LoginPageProps {
   onLogin: () => void;
 }
+
+type TestCredential = {
+  email: string;
+  role: UserRole;
+  name: string;
+  status: 'original' | 'changed';
+  password?: string;
+};
 
 export function LoginPage({ onLogin }: LoginPageProps) {
   const { login } = useAuthStore();
@@ -51,8 +60,19 @@ export function LoginPage({ onLogin }: LoginPageProps) {
   const [role, setRole] = useState<UserRole>('documentation_officer');
   const [showPassword, setShowPassword] = useState(false);
   const [showTestCredentials, setShowTestCredentials] = useState(false);
+  const [testCredentials, setTestCredentials] = useState<TestCredential[]>([]);
+  const [testCredentialsError, setTestCredentialsError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [shake, setShake] = useState(false);
+
+  useEffect(() => {
+    if (!showTestCredentials) return;
+    let active = true;
+    accountRequest<{ accounts: TestCredential[] }>('test-credentials')
+      .then(({ accounts }) => { if (active) { setTestCredentials(accounts); setTestCredentialsError(''); } })
+      .catch((error) => { if (active) setTestCredentialsError(error instanceof Error ? error.message : 'Could not load test accounts'); });
+    return () => { active = false; };
+  }, [showTestCredentials]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,7 +90,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         toast.error('Invalid credentials. Please try again.');
       }
     } catch (error) {
-      toast.error('An error occurred. Please try again.');
+      toast.error(error instanceof Error ? error.message : 'Could not reach the local account database.');
     } finally {
       setIsLoading(false);
     }
@@ -201,35 +221,24 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           >
             {showTestCredentials ? 'Hide test credentials' : 'Show test credentials'}
           </button>
-          {showTestCredentials && (
-            <div className="mt-4 max-h-72 space-y-3 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
-              <p className="text-xs text-slate-600">Private test-site accounts. Select an account to fill the sign-in form.</p>
-              {Object.values(userCredentials).map((credential) => {
-                const roleLabel = roles.find((item) => item.value === credential.role)?.label || credential.role;
-                return (
-                  <div key={`${credential.role}-${credential.email}`} className="rounded-md border bg-white p-3 text-left">
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-slate-800">{roleLabel}</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setEmail(credential.email);
-                          setPassword(credential.password);
-                          setRole(credential.role as UserRole);
-                        }}
-                      >
-                        Use account
-                      </Button>
-                    </div>
-                    <p className="break-all text-xs text-slate-600"><span className="font-medium">Email:</span> {credential.email}</p>
-                    <p className="break-all text-xs text-slate-600"><span className="font-medium">Password:</span> {credential.password}</p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          {showTestCredentials && <div className="mt-4 max-h-72 space-y-3 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <p className="text-xs text-slate-600">Original test passwords are shown while they still work. Changed passwords are not displayed.</p>
+            {testCredentialsError && <p role="alert" className="text-xs text-red-700">{testCredentialsError}</p>}
+            {!testCredentialsError && testCredentials.map((credential) => {
+              const roleLabel = roles.find((item) => item.value === credential.role)?.label || credential.role;
+              return <div key={credential.email} className="rounded-md border bg-white p-3 text-left">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-800">{roleLabel}</span>
+                  {credential.status === 'original' && credential.password && <Button
+                    type="button" size="sm" variant="outline"
+                    onClick={() => { setEmail(credential.email); setPassword(credential.password!); setRole(credential.role); }}
+                  >Use account</Button>}
+                </div>
+                <p className="break-all text-xs text-slate-600"><span className="font-medium">Email:</span> {credential.email}</p>
+                <p className="break-all text-xs text-slate-600"><span className="font-medium">Password:</span> {credential.status === 'original' ? credential.password : 'Changed by user or Administrator'}</p>
+              </div>;
+            })}
+          </div>}
         </div>
 
         {/* Footer */}

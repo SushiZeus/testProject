@@ -45,6 +45,11 @@ import { cn } from '@/lib/utils';
 import { resetPettyCashData } from '@/utils/resetPettyCash';
 import { LoansPage } from '@/pages/LoansPage';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { getUserCategory } from '@/utils/userCategory';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
+import { PaymentSourceField } from '@/components/PaymentSourceField';
+import { recordTreasuryEntry } from '@/store/treasuryStore';
+import type { FundingSource } from '@/types';
 
 const requiresOperationsAndCooApproval = (request: PettyCashRequest) =>
   request.requester?.role === 'permits_clerk' || request.requester?.role === 'shipping_line_clerk';
@@ -67,13 +72,22 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       user.role === 'managing_director' ||
       user.role === 'commercial_manager'
     ) ? 'all' : 
-    user && (
-      user.role === 'hr_manager' ||
-      user.role === 'operations_manager' ||
-      user.role === 'declaration_manager'
-    ) ? 'pending' : 'myrequests'
+    user && getUserCategory(user) === 'manager' ? 'pending' : 'myrequests'
   );
   const [selectedRequest, setSelectedRequest] = useState<PettyCashRequest | null>(null);
+  const [paymentSource, setPaymentSource] = useState<FundingSource | ''>('');
+
+  const recordPettyPayment = (request: PettyCashRequest) => {
+    if (!user || user.role !== 'cashier') return false;
+    if (!paymentSource) { toast.error('Select bank or cash before confirming payment'); return false; }
+    try {
+      recordTreasuryEntry({ sourceKey: `petty:${request.id}`, source: paymentSource, direction: 'OUT', amount: request.amount, currency: request.currency, description: `Petty cash ${request.requestNumber}: ${request.description}`, fileId: request.fileId, recordedBy: user.id });
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not record the payment');
+      return false;
+    }
+  };
   const [actionDialogOpen, setActionDialogOpen] = useState(false);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
   const [requestDialogOpen, setRequestDialogOpen] = useState(false);
@@ -173,9 +187,15 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       return hrRequests;
     }
     
+    if (getUserCategory(user) === 'manager') {
+      return (requests || []).filter((r: PettyCashRequest) =>
+        r.requestedBy === user.id || (r.status === 'PENDING_MANAGER_APPROVAL' && r.managerId === user.id)
+      );
+    }
+
     if (user.role === 'operations_manager') {
       return (requests || []).filter((r: PettyCashRequest) => 
-        r.requestedBy === user.id || r.status === 'PENDING_MANAGER_APPROVAL'
+        r.requestedBy === user.id || (r.status === 'PENDING_MANAGER_APPROVAL' && r.managerId === user.id)
       );
     }
     
@@ -211,6 +231,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
   // Separate requests for managers into "To Approve" and "My Requests"
   const requestsToApprove = visibleRequests.filter((r: PettyCashRequest) => {
     if (!user) return false;
+
+    if (getUserCategory(user) === 'manager' && r.status === 'PENDING_MANAGER_APPROVAL' && r.managerId === user.id) {
+      return true;
+    }
     
     // HR Manager - requests from their department
     if (user.role === 'hr_manager' && r.status === 'PENDING_HR_APPROVAL' && r.requestedBy !== user.id) {
@@ -280,8 +304,8 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       // For managers on "pending" tab, show only requests pending THEIR approval
       if (user?.role === 'hr_manager') {
         if (request.status !== 'PENDING_HR_APPROVAL') return false;
-      } else if (user?.role === 'operations_manager') {
-        if (request.status !== 'PENDING_MANAGER_APPROVAL') return false;
+      } else if (getUserCategory(user!) === 'manager') {
+        if (request.status !== 'PENDING_MANAGER_APPROVAL' || request.managerId !== user?.id) return false;
       } else if (user?.role === 'declaration_manager') {
         if (request.status !== 'PENDING_DECLARATION_MANAGER_APPROVAL') return false;
       } else {
@@ -392,7 +416,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         console.log('File attached:', requestForm.attachment.name);
       }
 
-      createRequest({
+      const createdRequest = createRequest({
         fileId: requestForm.hasFile && requestForm.fileId !== 'none' ? requestForm.fileId : undefined,
         requestedBy: user.id,
         amount,
@@ -400,6 +424,27 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         description: requestForm.description.trim(),
         attachmentUrl,
       });
+
+      if (createdRequest.status === 'PENDING_MANAGER_APPROVAL' && createdRequest.managerId) {
+        addNotification({
+          userId: createdRequest.managerId,
+          title: 'Fund request needs your review',
+          message: `${user.name} submitted ${createdRequest.requestNumber} for your approval.`,
+          type: 'info',
+          link: '/petty-cash',
+          fileId: createdRequest.fileId,
+        });
+      } else {
+        const coo = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'coo');
+        if (coo) addNotification({
+          userId: coo.id,
+          title: 'Fund request needs COO approval',
+          message: `${user.name} submitted ${createdRequest.requestNumber} for approval.`,
+          type: 'info',
+          link: '/petty-cash',
+          fileId: createdRequest.fileId,
+        });
+      }
 
       toast.success('Petty cash request submitted successfully');
       setRequestDialogOpen(false);
@@ -414,7 +459,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
 
     if (requiresOperationsAndCooApproval(selectedRequest)) {
       const canReviewAtThisStage = actionType === 'approve' || actionType === 'reject'
-        ? (user.role === 'operations_manager' && selectedRequest.status === 'PENDING_MANAGER_APPROVAL') ||
+        ? (getUserCategory(user) === 'manager' && selectedRequest.status === 'PENDING_MANAGER_APPROVAL' && selectedRequest.managerId === user.id) ||
           (user.role === 'coo' && selectedRequest.status === 'PENDING_COO_APPROVAL')
         : actionType === 'process'
           ? (user.role === 'finance_manager' && ['APPROVED_BY_COO', 'ON_QUEUE'].includes(selectedRequest.status)) ||
@@ -449,15 +494,12 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
           financeComment: comment,
         });
         
-        addNotification({
-          userId: '12',
-          title: 'Payment Ready',
-          message: `Petty cash request ${selectedRequest.requestNumber} is ready for payment`,
-          type: 'info',
-        });
+        getManagedUsersSnapshot().filter((candidate) => candidate.role === 'cashier' && candidate.isActive).forEach((candidate) => addNotification({ userId: candidate.id, title: 'Payment Ready', message: `Petty cash request ${selectedRequest.requestNumber} is ready for payment`, type: 'info' }));
       } else if (user.role === 'cashier') {
+        if (!recordPettyPayment(selectedRequest)) return;
         updateStatus(selectedRequest.id, 'PAID', {
           cashierId: user.id,
+          paymentSource: paymentSource as FundingSource,
           paymentReference: `PV-${Date.now()}`,
         });
         
@@ -471,10 +513,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         // If request is linked to a SEA file, notify shipping line clerks
         if (selectedRequest.fileId) {
           const file = files.find(f => f.id === selectedRequest.fileId);
-          if (file && file.transportMode === 'SEA' && (file.shipmentType === 'IMPORT' || file.shipmentType === 'EXPORT')) {
+          if (file && file.transportMode === 'SEA' && ['IMPORT', 'EXPORT', 'RE-EXPORT', 'POST ENTRY'].includes(file.shipmentType)) {
             // Get all shipping line clerks
-            import('@/data/mockData').then(({ mockUsers }) => {
-              const shippingLineClerks = mockUsers.filter(u => u.role === 'shipping_line_clerk' && u.isActive);
+            {
+              const shippingLineClerks = getManagedUsersSnapshot().filter(u => u.role === 'shipping_line_clerk' && u.isActive);
               shippingLineClerks.forEach(clerk => {
                 addNotification({
                   userId: clerk.id,
@@ -485,7 +527,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
                   link: '/shipping-line',
                 });
               });
-            });
+            }
           }
         }
       }
@@ -496,7 +538,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         if (user.role === 'hr_manager') {
           data.hrManagerId = user.id;
           data.hrComment = comment;
-        } else if (user.role === 'operations_manager') {
+        } else if (selectedRequest.status === 'PENDING_MANAGER_APPROVAL' && selectedRequest.managerId === user.id) {
           data.managerId = user.id;
           data.managerComment = comment;
         } else if (user.role === 'declaration_manager') {
@@ -510,8 +552,9 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         updateStatus(selectedRequest.id, status, data);
 
         if (actionType === 'approve' && status === 'PENDING_COO_APPROVAL') {
-          addNotification({
-            userId: '10',
+          const coo = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'coo');
+          if (coo) addNotification({
+            userId: coo.id,
             title: 'Petty Cash Approval Required',
             message: `Request ${selectedRequest.requestNumber} requires your approval`,
             type: 'info',
@@ -519,9 +562,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
           });
         }
 
-        if (actionType === 'approve' && status === 'APPROVED_BY_COO' && requiresOperationsAndCooApproval(selectedRequest)) {
-          addNotification({
-            userId: '11',
+        if (actionType === 'approve' && status === 'APPROVED_BY_COO') {
+          const financeManager = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'finance_manager');
+          if (financeManager) addNotification({
+            userId: financeManager.id,
             title: 'Petty Cash Request Ready for Finance',
             message: `Request ${selectedRequest.requestNumber} has passed Operations Manager and COO approval and is ready for Finance Manager review`,
             type: 'info',
@@ -540,10 +584,10 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         // If request is linked to a SEA file, notify shipping line clerks
         if (selectedRequest.fileId) {
           const file = files.find(f => f.id === selectedRequest.fileId);
-          if (file && file.transportMode === 'SEA' && (file.shipmentType === 'IMPORT' || file.shipmentType === 'EXPORT')) {
+          if (file && file.transportMode === 'SEA' && ['IMPORT', 'EXPORT', 'RE-EXPORT', 'POST ENTRY'].includes(file.shipmentType)) {
             // Get all shipping line clerks
-            import('@/data/mockData').then(({ mockUsers }) => {
-              const shippingLineClerks = mockUsers.filter(u => u.role === 'shipping_line_clerk' && u.isActive);
+            {
+              const shippingLineClerks = getManagedUsersSnapshot().filter(u => u.role === 'shipping_line_clerk' && u.isActive);
               shippingLineClerks.forEach(clerk => {
                 addNotification({
                   userId: clerk.id,
@@ -554,7 +598,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
                   link: '/shipping-line',
                 });
               });
-            });
+            }
           }
         }
       }
@@ -644,20 +688,16 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
     
     toast.success('Request approved for payment');
     
-    addNotification({
-      userId: '12', // Cashier
-      title: '💰 Payment Ready',
-      message: `Request ${request.requestNumber} is ready for payment`,
-      type: 'warning',
-      link: '/petty-cash',
-    });
+    getManagedUsersSnapshot().filter((candidate) => candidate.role === 'cashier' && candidate.isActive).forEach((candidate) => addNotification({ userId: candidate.id, title: '💰 Payment Ready', message: `Request ${request.requestNumber} is ready for payment`, type: 'warning', link: '/petty-cash' }));
   };
 
   const handleCashierPaid = (request: PettyCashRequest) => {
     if (!user || user.role !== 'cashier') return;
+    if (!recordPettyPayment(request)) return;
     
     updateStatus(request.id, 'PAID', {
       cashierId: user.id,
+      paymentSource: paymentSource as FundingSource,
       paymentReference: `PV-${Date.now()}`,
     });
     
@@ -831,6 +871,8 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
         </div>
       </div>
 
+      {user?.role === 'cashier' && <div className="max-w-xs rounded-lg border bg-white p-4"><PaymentSourceField id="petty-cash-payment-source" value={paymentSource} onChange={setPaymentSource} /><p className="mt-2 text-xs text-slate-500">Used when you confirm a petty cash payment.</p></div>}
+
       <details className="rounded-lg border bg-white p-4 shadow-sm">
         <summary className="cursor-pointer select-none font-semibold text-gray-900">Employee Loans</summary>
         <p className="mt-1 text-sm text-gray-500">Apply for an employee loan and review its approval or repayment status.</p>
@@ -988,8 +1030,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
           onResubmit={openResubmitDialog}
           onDelete={openDeleteDialog}
         />
-      ) : (user.role === 'hr_manager' || user.role === 'operations_manager' || 
-            user.role === 'declaration_manager' || user.role === 'coo') ? (
+      ) : (getUserCategory(user) === 'manager' || user.role === 'coo') ? (
         <ManagerSection
           user={user}
           requestsToApprove={requestsToApprove}
@@ -1709,6 +1750,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
                               </p>
                             </div>
                           )}
+                          {selectedRequest.paymentSource && <p className="mt-2 text-sm text-slate-600">Paid from {selectedRequest.paymentSource.toLowerCase()}.</p>}
                         </div>
                       </div>
                     )}

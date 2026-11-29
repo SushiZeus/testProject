@@ -22,10 +22,10 @@ import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import type { AppRoute } from '@/App';
 import type { ShipmentFile } from '@/types';
-import { getShipmentDisplayStatus } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { mockUsers } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 
 interface QuotationsPageProps {
@@ -155,7 +155,7 @@ export function QuotationsPage({ navigate }: QuotationsPageProps) {
     if (!user) return;
 
     // Notify all finance managers
-    const financeManagers = mockUsers.filter(u => u.role === 'finance_manager' && u.isActive);
+    const financeManagers = getManagedUsersSnapshot().filter(u => u.role === 'finance_manager' && u.isActive);
     financeManagers.forEach(fm => {
       addNotification({
         userId: fm.id,
@@ -214,7 +214,7 @@ export function QuotationsPage({ navigate }: QuotationsPageProps) {
           </div>
           <div className="flex flex-col items-end gap-2 flex-shrink-0">
             <Badge className={cn('text-xs', statusColors[getShipmentDisplayStatus(file)] || 'bg-gray-100 text-gray-700')}>
-              {statusLabels[file.status] || file.status}
+              {statusLabels[file.status] || formatShipmentStatus(file.status)}
             </Badge>
             <p className="text-xs text-gray-400">
               {new Date(file.createdAt).toLocaleDateString()}
@@ -360,7 +360,7 @@ export function QuotationsPage({ navigate }: QuotationsPageProps) {
                 <div>
                   <p className="text-gray-500 text-xs">Status</p>
                   <Badge className={cn('text-xs', statusColors[getShipmentDisplayStatus(selectedFile)] || 'bg-gray-100 text-gray-700')}>
-                    {statusLabels[selectedFile.status] || selectedFile.status}
+                    {statusLabels[selectedFile.status] || formatShipmentStatus(selectedFile.status)}
                   </Badge>
                 </div>
                 <div>

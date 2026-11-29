@@ -153,6 +153,7 @@ export const useDocumentStore = (): DocumentState => {
           tags: data.tags || [],
           
           relatedFileId: data.relatedFileId,
+          relatedClientId: data.relatedClientId,
           relatedRequestId: data.relatedRequestId,
           relatedUserId: userId,
           
@@ -172,6 +173,9 @@ export const useDocumentStore = (): DocumentState => {
         switch (data.category) {
           case 'shipment':
             document.allowedRoles = ['administrator', 'documentation_officer', 'declaration_manager', 'declarant', 'permits_clerk', 'operations_manager', 'operation_clerk', 'finance_manager', 'cashier', 'coo', 'commercial_manager', 'managing_director'];
+            break;
+          case 'client':
+            document.allowedRoles = ['administrator', 'documentation_officer'];
             break;
           case 'petty_cash':
             document.allowedRoles = ['administrator', 'operations_manager', 'operation_clerk', 'declaration_manager', 'hr_manager', 'finance_manager', 'coo', 'cashier'];

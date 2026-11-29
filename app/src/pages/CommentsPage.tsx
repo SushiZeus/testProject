@@ -9,6 +9,7 @@ import { useFileStore } from '@/store/fileStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
+import { formatShipmentStatus } from '@/utils/shipmentStatus';
 
 interface Props {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -17,7 +18,9 @@ interface Props {
 export function CommentsPage({ navigate }: Props) {
   const { user } = useAuthStore();
   const fileStore = useFileStore();
-  const files = fileStore.files;
+  const files = user?.role === 'contact_person'
+    ? fileStore.files.filter((file) => file.contactPersonId === user.id && file.clientId === user.clientId)
+    : fileStore.files;
   const [selectedFileId, setSelectedFileId] = useState('');
   const [draft, setDraft] = useState('');
   const selectedFile = files.find((file) => file.id === selectedFileId) || files[0];
@@ -36,7 +39,7 @@ export function CommentsPage({ navigate }: Props) {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900">File Comments</h1>
-        <p className="mt-1 text-sm text-slate-600">View and add comments on any shipment file.</p>
+        <p className="mt-1 text-sm text-slate-600">{user?.role === 'contact_person' ? 'View and comment on shipment files assigned to you for your client.' : 'View and add comments on any shipment file.'}</p>
       </div>
 
       {!selectedFile ? (
@@ -63,7 +66,7 @@ export function CommentsPage({ navigate }: Props) {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-slate-50 p-3">
               <div>
                 <ShipmentFileLink fileId={selectedFile.id} fileNumber={selectedFile.fileNumber} navigate={navigate} className="font-semibold text-slate-900" />
-                <p className="text-sm text-slate-600">{selectedFile.client?.name || 'Client details unavailable'} · {selectedFile.status.replace(/_/g, ' ')}</p>
+                <p className="text-sm text-slate-600">{selectedFile.client?.name || 'Client details unavailable'} · {formatShipmentStatus(selectedFile.status)}</p>
               </div>
               <Button variant="outline" size="sm" onClick={() => navigate('files/:id', { id: selectedFile.id })}>Open file</Button>
             </div>

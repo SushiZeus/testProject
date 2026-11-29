@@ -14,12 +14,13 @@ export interface Document {
   lastModified: Date;
   
   // Classification
-  category: 'shipment' | 'petty_cash' | 'leave' | 'user_profile' | 'system';
+  category: 'shipment' | 'client' | 'petty_cash' | 'leave' | 'user_profile' | 'system';
   subCategory?: string;
   tags: string[];
   
   // Relationships
   relatedFileId?: string;
+  relatedClientId?: string;
   relatedRequestId?: string;
   relatedUserId?: string;
   
@@ -55,6 +56,7 @@ export interface DocumentUploadData {
   description?: string;
   tags?: string[];
   relatedFileId?: string;
+  relatedClientId?: string;
   relatedRequestId?: string;
   visibility?: Document['visibility'];
 }

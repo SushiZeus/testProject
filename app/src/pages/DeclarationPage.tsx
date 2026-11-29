@@ -41,11 +41,12 @@ import { usePettyCashStore } from '@/store/pettyCashStore';
 import type { FileStatus, ShipmentFile, ShipmentPermitKind, ShipmentPermitRequirement, User } from '@/types';
 import { useDocumentStore } from '@/store/documentStore';
 import type { AppRoute } from '@/App';
-import { mockUsers, getDeclarantWorkload, getUserById } from '@/data/mockData';
+import { getDeclarantWorkload, getUserById } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatuses } from '@/utils/shipmentStatus';
 import { DeclarationPaymentPanel } from '@/components/DeclarationPaymentPanel';
 
 const getMissingDeclarationDates = (
@@ -192,7 +193,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
     description: '',
   });
 
-  const declarants = mockUsers.filter((u: User) => u.role === 'declarant');
+  const declarants = getManagedUsersSnapshot().filter((u: User) => u.role === 'declarant' && u.isActive);
   const canManipulate = canManipulateDeclarationModule();
 
   // Only show CLEARANCE files in declaration module
@@ -283,7 +284,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       );
       
       // Notify declaration manager
-      const declarationManager = mockUsers.find(u => u.role === 'declaration_manager');
+      const declarationManager = getManagedUsersSnapshot().find(u => u.role === 'declaration_manager' && u.isActive);
       if (declarationManager) {
         addNotification({
           userId: declarationManager.id,
@@ -419,7 +420,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
   const handleArrivalStatus = () => {
     if (!selectedFile || !user) return;
 
-    // Allow saving partial date entry, but Declaration Done remains blocked until
+    // Allow saving partial date entry, but Declaration Completed remains blocked until
     // every date required for this shipment's transport mode has been recorded.
     const updateData: any = {
       carryInDate: arrivalDates.carryInDate ? new Date(arrivalDates.carryInDate) : selectedFile.carryInDate,
@@ -443,9 +444,9 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
     );
 
     if (missingDates.length === 0) {
-      toast.success('Arrival status completed - Declaration Done is now available');
+      toast.success('Arrival status completed - Declaration Completed is now available');
     } else {
-      toast.info(`Arrival dates saved. Fill ${missingDates.join(', ')} to enable Declaration Done`);
+      toast.info(`Arrival dates saved. Fill ${missingDates.join(', ')} to enable Declaration Completed`);
     }
 
     setArrivalStatusDialogOpen(false);
@@ -512,7 +513,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
 
     const missingDates = getMissingDeclarationDates(selectedFile);
     if (missingDates.length) {
-      toast.error(`Complete these dates before Declaration Done: ${missingDates.join(', ')}`);
+      toast.error(`Complete these dates before Declaration Completed: ${missingDates.join(', ')}`);
       return;
     }
 
@@ -543,7 +544,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
     updateFileStatus(selectedFile.id, nextStatus, user.id, { declarationDoneAt: new Date() });
 
     if (waitingForPermits) {
-      mockUsers.filter((candidate) => candidate.role === 'permits_clerk').forEach((permitsClerk) => {
+      getManagedUsersSnapshot().filter((candidate) => candidate.role === 'permits_clerk' && candidate.isActive).forEach((permitsClerk) => {
         addNotification({
           userId: permitsClerk.id,
           title: 'Permit Action Required',
@@ -556,14 +557,14 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
     }
     addNotification({
       userId: '5',
-      title: waitingForPermits ? 'Declaration Complete - Waiting for Permits' : 'Declaration Complete - Moved to Operations',
+      title: waitingForPermits ? 'Declaration Completed - Waiting for Permits' : 'Declaration Completed - Moved to Operations',
       message: waitingForPermits ? `File ${selectedFile.fileNumber} requires ${selectedFile.requiredPermits?.map((permit) => permit.name).join(', ')}. The next step is permit completion, then Operations assignment.` : `File ${selectedFile.fileNumber} declaration is complete and has moved to Operations for clerk assignment.`,
       type: 'success',
       fileId: selectedFile.id,
       link: '/operations',
     });
 
-    toast.success(waitingForPermits ? 'Declaration complete - waiting for permits; next step is Operations' : 'Declaration complete - moved to Operations');
+    toast.success(waitingForPermits ? 'Declaration completed - waiting for permits; next step is Operations' : 'Declaration completed - moved to Operations');
     setDeclarationDoneDialogOpen(false);
     setSelectedFile(null);
   };
@@ -802,7 +803,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                               const statuses = getShipmentDisplayStatuses(file)
                                 .filter((status) => !(user?.role === 'permits_clerk' && /SWISSPORT|DELIVERY.?ORDER|RELEASE.?ORDER/i.test(status)));
                               const status = statuses[0] || file.status;
-                              return <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={status.replace(/_/g, ' ')}>{status.replace(/_/g, ' ')}</Badge>;
+                              return <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[status as FileStatus] || (status.includes('PAID') ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'))} title={formatShipmentStatus(status)}>{formatShipmentStatus(status)}</Badge>;
                             })()}
                           </td>
                           <td className="py-4 px-4">
@@ -968,7 +969,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                                   {file.requiredPermits?.length ? `Permits (${file.requiredPermits.length})` : 'Select Permits'}
                                 </Button>
                               )}
-                              {/* Declaration Done button - Both tax and wharfage (SEA) must be paid */}
+                              {/* Declaration Completed button - Both tax and wharfage (SEA) must be paid */}
                               {(user?.role === 'declarant' || user?.role === 'declaration_manager') && 
                                (file.status === 'WAITING_FOR_TAX_PAYMENT' || 
                                 file.status === 'WAITING_FOR_WHARFAGE_CHARGES' || 
@@ -994,7 +995,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                                         missingDates.length ? `Complete required dates: ${missingDates.join(', ')}` :
                                         !file.taxPaymentConfirmed ? 'Please confirm tax payment first' :
                                         (file.transportMode === 'SEA' && !file.wharfagePaymentConfirmed) ? 'Please confirm wharfage payment (SEA only)' :
-                                        'Mark declaration as done'
+                                        'Mark declaration as completed'
                                       }
                                       className={cn(
                                         isReady 
@@ -1002,7 +1003,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                                           : ''
                                       )}
                                     >
-                                      Declaration Done
+                                      Declaration Completed
                                     </Button>
                                   );
                                 })()
@@ -1442,7 +1443,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
       <Dialog open={declarationDoneDialogOpen} onOpenChange={setDeclarationDoneDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Mark Declaration as Done</DialogTitle>
+            <DialogTitle>Mark Declaration as Completed</DialogTitle>
             <DialogDescription>
               {selectedFile && `Complete declaration for file ${selectedFile.fileNumber}`}
             </DialogDescription>
@@ -1452,9 +1453,9 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
             <div className="flex items-center gap-3 p-4 bg-green-50 rounded-lg border border-green-200">
               <CheckCircle className="w-8 h-8 text-green-600 flex-shrink-0" />
               <div>
-                <p className="font-medium text-green-900">Declaration Complete</p>
+                <p className="font-medium text-green-900">Declaration Completed</p>
                 <p className="text-sm text-green-700 mt-1">
-                  By clicking "Declaration Done", you confirm that all declaration work is complete and the file is ready to move to the Operations Department.
+                  By clicking "Declaration Completed", you confirm that all declaration work is complete and the file is ready to move to the Operations Department.
                 </p>
               </div>
             </div>
@@ -1484,7 +1485,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
             </Button>
             <Button onClick={handleDeclarationDone}>
               <CheckCircle className="w-4 h-4 mr-2" />
-              Declaration Done
+              Declaration Completed
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -1612,10 +1613,10 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                   </p>
                   <p className="text-xs text-blue-700 mt-1">
                     {selectedFile.transportMode === 'SEA'
-                      ? 'Declaration Done is enabled after all three dates are recorded. ETA/ETB are filled by Shipping Line Clerk.'
+                      ? 'Declaration Completed is enabled after all three dates are recorded. ETA/ETB are filled by Shipping Line Clerk.'
                       : selectedFile.transportMode === 'AIR'
-                        ? 'Declaration Done requires both dates. ETA is filled by the airline or operations team.'
-                        : 'Declaration Done requires both dates. ETA/ETB are filled by the relevant transport or operations team.'}
+                        ? 'Declaration Completed requires both dates. ETA is filled by the airline or operations team.'
+                        : 'Declaration Completed requires both dates. ETA/ETB are filled by the relevant transport or operations team.'}
                   </p>
                 </div>
 
@@ -1693,7 +1694,7 @@ export function DeclarationPage({ navigate }: DeclarationPageProps) {
                 {getMissingDeclarationDates(selectedFile, arrivalDates).length === 0 && (
                   <div className="p-3 bg-green-50 rounded-lg border border-green-200">
                     <p className="text-sm text-green-700">
-                      ✓ All required dates are filled - Declaration Done is available
+                      ✓ All required dates are filled - Declaration Completed is available
                     </p>
                   </div>
                 )}

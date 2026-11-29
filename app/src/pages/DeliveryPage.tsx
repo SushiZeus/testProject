@@ -34,7 +34,7 @@ import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
 import { deliveryInProgressStatuses, deliveryReadyStatuses, getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
-import { mockUsers } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { createDeliveryNotePdfFile } from '@/utils/createBrandedPdfFile';
 
 const createDeliveryNoteData = (file: ShipmentFile): DeliveryNoteFormData => {
@@ -90,7 +90,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
 
   // Keep every file from delivery handoff through final delivery in this queue.
   const deliveryFiles = files.filter((file: ShipmentFile) =>
-    isDeliveryWorkflowFile(file)
+    isDeliveryWorkflowFile(file) || !!file.operationsDoneAt
   );
 
   const filteredFiles = deliveryFiles.filter((file: ShipmentFile) => {
@@ -99,7 +99,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
       file.client?.name.toLowerCase().includes(searchQuery.toLowerCase());
 
     if (activeTab === 'all') return matchesSearch;
-    if (activeTab === 'pending') return matchesSearch && (deliveryReadyStatuses.includes(file.status) || file.status === 'DRIVER_REQUESTED');
+    if (activeTab === 'pending') return matchesSearch && (deliveryReadyStatuses.includes(file.status) || !!file.operationsDoneAt || file.status === 'DRIVER_REQUESTED');
     if (activeTab === 'assigned') return matchesSearch && deliveryInProgressStatuses.includes(file.status) && file.status !== 'DRIVER_REQUESTED';
     if (activeTab === 'completed') return matchesSearch && (file.status === 'DELIVERED_TO_CLIENT' || file.status === 'COMPLETED');
     return matchesSearch;
@@ -217,7 +217,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
     // Small company trucks are managed by HR; large trucks by Transport.
     const recipientRole = size === 'SMALL' ? 'hr_manager' : 'transport_manager';
     const recipientLabel = size === 'SMALL' ? 'HR' : 'Transport Manager';
-    const recipients = mockUsers.filter((candidate) => candidate.role === recipientRole && candidate.isActive);
+    const recipients = getManagedUsersSnapshot().filter((candidate) => candidate.role === recipientRole && candidate.isActive);
 
     // Store the driver request with truck size info on the file
     updateFileStatus(
@@ -248,7 +248,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
   };
 
   const stats = {
-    pending: deliveryFiles.filter((file) => deliveryReadyStatuses.includes(file.status) || file.status === 'DRIVER_REQUESTED').length,
+    pending: deliveryFiles.filter((file) => deliveryReadyStatuses.includes(file.status) || !!file.operationsDoneAt || file.status === 'DRIVER_REQUESTED').length,
     assigned: deliveryFiles.filter((file) => deliveryInProgressStatuses.includes(file.status) && file.status !== 'DRIVER_REQUESTED').length,
     completed: deliveryFiles.filter((file) => file.status === 'DELIVERED_TO_CLIENT' || file.status === 'COMPLETED').length,
   };
@@ -417,7 +417,7 @@ export function DeliveryPage({ navigate }: DeliveryPageProps) {
                               )}
 
                               {/* REQUEST DRIVER button - only for delivery clerk and when status is DRIVER_REQUESTED */}
-                              {user?.role === 'delivery_clerk' && (deliveryReadyStatuses.includes(file.status) || file.status === 'DRIVER_REQUESTED') && (
+                              {user?.role === 'delivery_clerk' && (deliveryReadyStatuses.includes(file.status) || !!file.operationsDoneAt || file.status === 'DRIVER_REQUESTED') && (
                                 <Button
                                   size="sm"
                                   onClick={() => handleRequestDriver(file)}

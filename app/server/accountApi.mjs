@@ -1,0 +1,299 @@
+import { randomBytes, randomUUID, pbkdf2Sync, timingSafeEqual, createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const COOKIE = 'erp_account_session';
+const ITERATIONS = 120_000;
+const now = () => new Date().toISOString();
+const emailOf = (value) => String(value || '').trim().toLowerCase();
+const tokenHash = (value) => createHash('sha256').update(value).digest('hex');
+const passwordHash = (password, salt) => pbkdf2Sync(password, Buffer.from(salt, 'hex'), ITERATIONS, 32, 'sha256').toString('hex');
+const makePassword = (password) => {
+  const salt = randomBytes(16).toString('hex');
+  return { salt, hash: passwordHash(password, salt) };
+};
+const safeUser = (row) => row && ({ ...JSON.parse(row.profile), isActive: Boolean(row.active) });
+
+export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] }) {
+  mkdirSync(dirname(dbPath), { recursive: true });
+  const db = new DatabaseSync(dbPath);
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE IF NOT EXISTS accounts (
+      id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
+      profile TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1,
+      salt TEXT NOT NULL, password_hash TEXT NOT NULL,
+      password_changed_at TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS credential_audit (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, actor_id TEXT,
+      target_id TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS client_charge_payments (
+      id TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_number TEXT NOT NULL,
+      client_id TEXT NOT NULL, contact_person_id TEXT NOT NULL,
+      charge_type TEXT NOT NULL, amount REAL NOT NULL,
+      paid_at TEXT NOT NULL, proof_mime TEXT NOT NULL,
+      proof_name TEXT NOT NULL, proof_data BLOB NOT NULL,
+      UNIQUE(file_number, client_id, charge_type)
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );`);
+  const findEmail = db.prepare('SELECT * FROM accounts WHERE email = ?');
+  const findId = db.prepare('SELECT * FROM accounts WHERE id = ?');
+  const insert = db.prepare(`INSERT INTO accounts
+    (id,email,role,profile,active,salt,password_hash,password_changed_at,created_at)
+    VALUES (?,?,?,?,?,?,?,?,?)`);
+  const audit = db.prepare('INSERT INTO credential_audit (at,actor_id,target_id,action,detail) VALUES (?,?,?,?,?)');
+  const credentialByEmail = new Map(seedCredentials.map((item) => [emailOf(item.email), item]));
+  for (const user of seedUsers) {
+    const email = emailOf(user.email);
+    const credential = credentialByEmail.get(email);
+    if (!credential || findEmail.get(email) || email === 'contact_person@company.com') continue;
+    const { salt, hash } = makePassword(credential.password);
+    insert.run(String(user.id), email, user.role, JSON.stringify(user), user.isActive ? 1 : 0, salt, hash, now(), now());
+    audit.run(now(), null, String(user.id), 'seeded', 'Initial local demo account');
+  }
+
+  const sessionUser = (req) => {
+    const cookie = (req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${COOKIE}=`));
+    const token = cookie?.slice(COOKIE.length + 1);
+    if (!token) return null;
+    const session = db.prepare('SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?').get(tokenHash(token), now());
+    const user = session && findId.get(session.user_id);
+    return user?.active ? user : null;
+  };
+  const send = (res, status, data) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify(data));
+  };
+  const readBody = async (req, limit = 1_000_000) => {
+    let raw = '';
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > limit) throw new Error('Request too large');
+    }
+    return JSON.parse(raw || '{}');
+  };
+  const requireRole = (user, allowed) => user && allowed.includes(user.role);
+  const requirePassword = (value) => typeof value === 'string' && value.length >= 8 && value.length <= 256;
+  const api = async (req, res, next) => {
+    if (!req.url?.startsWith('/api/accounts/')) return next();
+    try {
+      const path = new URL(req.url, 'http://localhost').pathname;
+      const method = req.method;
+      if (method !== 'GET') {
+        const origin = req.headers.origin;
+        const host = req.headers.host;
+        if (origin && new URL(origin).host !== host) return send(res, 403, { error: 'Invalid origin' });
+      }
+      if (path === '/api/accounts/login' && method === 'POST') {
+        const body = await readBody(req);
+        const row = findEmail.get(emailOf(body.email));
+        if (!row || !row.active || row.role !== body.role || typeof body.password !== 'string') return send(res, 401, { error: 'Invalid credentials' });
+        const actual = Buffer.from(row.password_hash, 'hex');
+        const supplied = Buffer.from(passwordHash(body.password, row.salt), 'hex');
+        if (!timingSafeEqual(actual, supplied)) return send(res, 401, { error: 'Invalid credentials' });
+        const token = randomBytes(32).toString('hex');
+        const expires = new Date(Date.now() + 7 * 86400_000).toISOString();
+        db.prepare('INSERT INTO sessions (token_hash,user_id,expires_at) VALUES (?,?,?)').run(tokenHash(token), row.id, expires);
+        res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=604800`);
+        return send(res, 200, { user: safeUser(row) });
+      }
+      if (path === '/api/accounts/test-credentials' && method === 'GET') {
+        const changed = db.prepare("SELECT 1 FROM credential_audit WHERE target_id = ? AND action IN ('password_changed','password_reset') LIMIT 1");
+        const accounts = seedCredentials.map((credential) => {
+          const row = findEmail.get(emailOf(credential.email));
+          if (!row || !row.active) return null;
+          const originalStillWorks = !changed.get(row.id) &&
+            timingSafeEqual(Buffer.from(row.password_hash, 'hex'), Buffer.from(passwordHash(credential.password, row.salt), 'hex'));
+          const user = safeUser(row);
+          return {
+            email: row.email,
+            role: row.role,
+            name: user.name,
+            status: originalStillWorks ? 'original' : 'changed',
+            ...(originalStillWorks ? { password: credential.password } : {}),
+          };
+        }).filter(Boolean);
+        return send(res, 200, { accounts });
+      }
+      const actor = sessionUser(req);
+      if (path === '/api/accounts/session' && method === 'GET') return actor ? send(res, 200, { user: safeUser(actor) }) : send(res, 401, { error: 'Sign in required' });
+      if (!actor) return send(res, 401, { error: 'Sign in required' });
+      if (path === '/api/accounts/logout' && method === 'POST') {
+        const cookie = (req.headers.cookie || '').split(';').map((part) => part.trim()).find((part) => part.startsWith(`${COOKIE}=`));
+        if (cookie) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash(cookie.slice(COOKIE.length + 1)));
+        res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`);
+        return send(res, 200, { ok: true });
+      }
+      if (path === '/api/accounts/directory' && method === 'GET') {
+        const users = db.prepare('SELECT profile,active FROM accounts ORDER BY created_at DESC').all().map(safeUser);
+        return send(res, 200, { users });
+      }
+      if (path === '/api/accounts/client-charge-payments' && method === 'GET') {
+        const isClientRole = ['customer', 'contact_person'].includes(actor.role);
+        const rows = isClientRole
+          ? db.prepare('SELECT id,file_id,file_number,client_id,contact_person_id,charge_type,amount,paid_at FROM client_charge_payments WHERE client_id=? ORDER BY paid_at DESC').all(safeUser(actor).clientId || '')
+          : db.prepare('SELECT id,file_id,file_number,client_id,contact_person_id,charge_type,amount,paid_at FROM client_charge_payments ORDER BY paid_at DESC').all();
+        return send(res, 200, { payments: rows.map((row) => ({ ...row, proofUrl: `/api/accounts/client-charge-proof/${row.id}` })) });
+      }
+      if (path.startsWith('/api/accounts/client-charge-proof/') && method === 'GET') {
+        const id = path.slice('/api/accounts/client-charge-proof/'.length);
+        const row = db.prepare('SELECT client_id,proof_mime,proof_name,proof_data FROM client_charge_payments WHERE id=?').get(id);
+        if (!row || (['customer', 'contact_person'].includes(actor.role) && safeUser(actor).clientId !== row.client_id)) return send(res, 404, { error: 'Payment proof not found' });
+        res.writeHead(200, {
+          'Content-Type': row.proof_mime,
+          'Content-Disposition': `${row.proof_mime === 'application/pdf' || row.proof_mime.startsWith('image/') ? 'inline' : 'attachment'}; filename="${row.proof_name.replace(/[^a-zA-Z0-9._-]/g, '_')}"`,
+          'Content-Length': row.proof_data.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(row.proof_data);
+      }
+      if (path === '/api/accounts/client-charge-payments' && method === 'POST') {
+        const body = await readBody(req, 15_000_000);
+        const user = safeUser(actor);
+        const chargeType = String(body.chargeType || '');
+        if (!['PORT', 'SWISSPORT', 'DELIVERY_ORDER', 'DELIVERY_ORDER_APPLICATION'].includes(chargeType) ||
+            !['contact_person', 'documentation_officer', 'declarant'].includes(actor.role) ||
+            user.id !== body.contactPersonId ||
+            (actor.role === 'contact_person' && user.clientId !== body.clientId) ||
+            typeof body.fileId !== 'string' || !body.fileId ||
+            typeof body.fileNumber !== 'string' || !body.fileNumber ||
+            typeof body.clientId !== 'string' || !body.clientId ||
+            !Number.isFinite(body.amount) || body.amount <= 0 ||
+            typeof body.proofDataUrl !== 'string') return send(res, 400, { error: 'Invalid client payment confirmation' });
+        const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/.exec(body.proofDataUrl);
+        const mime = match?.[1] || '';
+        const permitted = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png', 'image/webp'];
+        if (!match || !permitted.includes(mime)) return send(res, 400, { error: 'Attach a PDF, document, or photo' });
+        const proof = Buffer.from(match[2], 'base64');
+        if (!proof.length || proof.length > 10_000_000) return send(res, 400, { error: 'Payment proof must be under 10 MB' });
+        const existing = db.prepare('SELECT id,amount FROM client_charge_payments WHERE file_number=? AND client_id=? AND charge_type=?').get(body.fileNumber, body.clientId, chargeType);
+        if (existing && existing.amount !== body.amount) return send(res, 409, { error: 'A different amount was already confirmed for this charge' });
+        const id = existing?.id || randomUUID();
+        const paidAt = now();
+        const proofName = String(body.proofName || 'payment-proof').slice(0, 180);
+        db.prepare(`INSERT INTO client_charge_payments
+          (id,file_id,file_number,client_id,contact_person_id,charge_type,amount,paid_at,proof_mime,proof_name,proof_data)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?)
+          ON CONFLICT(file_number,client_id,charge_type) DO UPDATE SET
+            file_id=excluded.file_id,contact_person_id=excluded.contact_person_id,
+            paid_at=excluded.paid_at,proof_mime=excluded.proof_mime,
+            proof_name=excluded.proof_name,proof_data=excluded.proof_data`)
+          .run(id, body.fileId, body.fileNumber, body.clientId, body.contactPersonId, chargeType, body.amount, paidAt, mime, proofName, proof);
+        return send(res, 200, { payment: { id, file_id: body.fileId, file_number: body.fileNumber, client_id: body.clientId, contact_person_id: body.contactPersonId, charge_type: chargeType, amount: body.amount, paid_at: paidAt, proofUrl: `/api/accounts/client-charge-proof/${id}` } });
+      }
+      if (path === '/api/accounts/change-password' && method === 'POST') {
+        const body = await readBody(req);
+        if (!requirePassword(body.newPassword)) return send(res, 400, { error: 'Use a password of at least 8 characters' });
+        const actual = Buffer.from(actor.password_hash, 'hex');
+        const supplied = Buffer.from(passwordHash(String(body.currentPassword || ''), actor.salt), 'hex');
+        if (!timingSafeEqual(actual, supplied)) return send(res, 403, { error: 'Current password is incorrect' });
+        if (timingSafeEqual(actual, Buffer.from(passwordHash(body.newPassword, actor.salt), 'hex'))) return send(res, 400, { error: 'Choose a different password' });
+        const { salt, hash } = makePassword(body.newPassword);
+        db.prepare('UPDATE accounts SET salt=?,password_hash=?,password_changed_at=? WHERE id=?').run(salt, hash, now(), actor.id);
+        audit.run(now(), actor.id, actor.id, 'password_changed', 'User changed own password');
+        db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(actor.id, tokenHash((req.headers.cookie || '').split(';').map((s) => s.trim()).find((s) => s.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1) || ''));
+        return send(res, 200, { ok: true });
+      }
+      if (path === '/api/accounts/register' && method === 'POST') {
+        if (!requireRole(actor, ['administrator', 'hr_manager'])) return send(res, 403, { error: 'Access denied' });
+        const body = await readBody(req);
+        if (actor.role === 'hr_manager' && body.role === 'administrator') return send(res, 403, { error: 'Administrator accounts require an Administrator' });
+        const email = emailOf(body.email);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !requirePassword(body.password) || !body.name || !body.role || findEmail.get(email)) return send(res, 400, { error: 'Invalid or duplicate account details' });
+        const user = {
+          id: randomUUID(), email, name: String(body.name).trim(), role: String(body.role), userType: body.userType,
+          department: body.department, phone: body.phone, clientId: body.clientId, truckSize: body.truckSize,
+          isActive: true, createdAt: now(), updatedAt: now(), createdBy: actor.id,
+        };
+        const { salt, hash } = makePassword(body.password);
+        insert.run(user.id, email, user.role, JSON.stringify(user), 1, salt, hash, now(), now());
+        audit.run(now(), actor.id, user.id, 'account_created', 'Account registered');
+        return send(res, 201, { user });
+      }
+      if (path === '/api/accounts/update' && method === 'POST') {
+        if (!requireRole(actor, ['administrator', 'hr_manager'])) return send(res, 403, { error: 'Access denied' });
+        const body = await readBody(req);
+        const row = findId.get(String(body.id || ''));
+        if (!row) return send(res, 404, { error: 'Account not found' });
+        if (actor.role === 'hr_manager' && (row.role === 'administrator' || body.changes?.role === 'administrator')) return send(res, 403, { error: 'Administrator accounts require an Administrator' });
+        if (row.id === actor.id && body.changes?.role && body.changes.role !== actor.role) return send(res, 400, { error: 'Cannot change your own role' });
+        const allowed = ['name', 'role', 'userType', 'department', 'phone', 'clientId', 'truckSize'];
+        const changes = Object.fromEntries(allowed.filter((key) => Object.hasOwn(body.changes || {}, key)).map((key) => [key, body.changes[key]]));
+        const user = { ...safeUser(row), ...changes, updatedAt: now() };
+        db.prepare('UPDATE accounts SET role=?,profile=? WHERE id=?').run(user.role, JSON.stringify(user), row.id);
+        audit.run(now(), actor.id, row.id, 'account_updated', Object.keys(changes).join(', '));
+        return send(res, 200, { user });
+      }
+      if (path === '/api/accounts/set-active' && method === 'POST') {
+        if (!requireRole(actor, ['administrator', 'hr_manager'])) return send(res, 403, { error: 'Access denied' });
+        const body = await readBody(req);
+        const row = findId.get(String(body.id || ''));
+        if (!row) return send(res, 404, { error: 'Account not found' });
+        if (actor.role === 'hr_manager' && row.role === 'administrator') return send(res, 403, { error: 'Administrator accounts require an Administrator' });
+        if (row.id === actor.id && body.active === false) return send(res, 400, { error: 'Cannot deactivate your own account' });
+        const active = body.active === true;
+        const user = { ...safeUser(row), isActive: active, updatedAt: now() };
+        db.prepare('UPDATE accounts SET active=?,profile=? WHERE id=?').run(active ? 1 : 0, JSON.stringify(user), row.id);
+        if (!active) db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.id);
+        audit.run(now(), actor.id, row.id, active ? 'account_activated' : 'account_deactivated', '');
+        return send(res, 200, { user });
+      }
+      if (path === '/api/accounts/admin' && method === 'GET') {
+        if (actor.role !== 'administrator') return send(res, 403, { error: 'Administrator only' });
+        const accounts = db.prepare('SELECT id,email,role,active,password_changed_at,created_at FROM accounts ORDER BY email').all();
+        const history = db.prepare(`SELECT a.id,a.at,a.actor_id,a.target_id,a.action,a.detail,
+          actor.email AS actor_email,target.email AS target_email FROM credential_audit a
+          LEFT JOIN accounts actor ON actor.id=a.actor_id LEFT JOIN accounts target ON target.id=a.target_id
+          ORDER BY a.id DESC LIMIT 500`).all();
+        return send(res, 200, { accounts: accounts.map((item) => ({ ...item, active: Boolean(item.active) })), history });
+      }
+      if (path === '/api/accounts/reset-password' && method === 'POST') {
+        if (actor.role !== 'administrator') return send(res, 403, { error: 'Administrator only' });
+        const body = await readBody(req);
+        const row = findId.get(String(body.id || ''));
+        if (!row) return send(res, 404, { error: 'Account not found' });
+        if (!requirePassword(body.newPassword)) return send(res, 400, { error: 'Use a password of at least 8 characters' });
+        const { salt, hash } = makePassword(body.newPassword);
+        db.prepare('UPDATE accounts SET salt=?,password_hash=?,password_changed_at=? WHERE id=?').run(salt, hash, now(), row.id);
+        db.prepare('DELETE FROM sessions WHERE user_id=?').run(row.id);
+        audit.run(now(), actor.id, row.id, 'password_reset', 'Administrator reset password');
+        return send(res, 200, { ok: true });
+      }
+      if (path === '/api/accounts/import' && method === 'POST') {
+        if (actor.role !== 'administrator') return send(res, 403, { error: 'Administrator only' });
+        const body = await readBody(req);
+        if (!Array.isArray(body.users) || body.users.length > 500) return send(res, 400, { error: 'Invalid account import' });
+        let imported = 0;
+        for (const item of body.users) {
+          const user = item?.user;
+          const credential = item?.credential;
+          const email = emailOf(user?.email);
+          if (!email || findEmail.get(email) || !user?.role || !credential || credential.email !== email) continue;
+          let salt = credential.salt;
+          let hash = credential.passwordHash;
+          if (!/^[a-f0-9]{32}$/.test(salt || '') || !/^[a-f0-9]{64}$/.test(hash || '')) {
+            if (!requirePassword(credential.password)) continue;
+            ({ salt, hash } = makePassword(credential.password));
+          }
+          const id = typeof user.id === 'string' && user.id && !findId.get(user.id) ? user.id : randomUUID();
+          const profile = { ...user, id, email, createdBy: user.createdBy || actor.id };
+          insert.run(id, email, String(user.role), JSON.stringify(profile), user.isActive === false ? 0 : 1, salt, hash, now(), now());
+          audit.run(now(), actor.id, id, 'account_imported', 'Imported from this browser');
+          imported++;
+        }
+        return send(res, 200, { imported });
+      }
+      return send(res, 404, { error: 'Unknown account endpoint' });
+    } catch (error) {
+      console.error('Account API error:', error);
+      return send(res, 500, { error: 'Account database error' });
+    }
+  };
+  return { api, db };
+}

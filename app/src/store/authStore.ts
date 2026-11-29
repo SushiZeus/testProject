@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
 import type { User, UserRole } from '@/types';
-import { mockUsers, userCredentials } from '@/data/mockData';
+import { getUserCategory } from '@/utils/userCategory';
+import { accountRequest } from '@/utils/accountApi';
+import { syncManagedUsers } from '@/store/userManagementStore';
 
 interface AuthState {
   user: User | null;
   isAuthenticated: boolean;
   login: (email: string, password: string, role: UserRole) => Promise<boolean>;
+  restoreSession: () => Promise<void>;
   logout: () => void;
   hasPermission: (action: string) => boolean;
   isExecutive: () => boolean;
@@ -28,7 +31,8 @@ const rolePermissions: Record<UserRole, string[]> = {
   delivery_clerk: ['process_delivery', 'request_driver', 'create_petty_cash_request'],
   transport_manager: ['assign_big_truck_driver', 'manage_big_truck_drivers', 'view_driver_reports', 'create_petty_cash_request'],
   driver: ['view_assigned_jobs', 'update_job_status', 'create_petty_cash_request'],
-  contact_person: ['view_client_files', 'update_payment_status', 'select_payment_option', 'create_petty_cash_request'],
+  contact_person: ['view_client_files', 'update_payment_status', 'select_payment_option'],
+  customer: ['view_client_files', 'send_client_message'],
   
   // Finance Department - Limited to Finance + Full Access Roles
   finance_manager: [
@@ -114,6 +118,21 @@ const notify = () => {
   listeners.forEach(fn => fn());
 };
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== 'userManagementStore' || !state.user) return;
+    try {
+      const savedUsers = JSON.parse(event.newValue || '{}').users as User[] | undefined;
+      const current = savedUsers?.find((candidate) => candidate.id === state.user?.id);
+      if (!current) return;
+      state = current.isActive
+        ? { user: { ...current, createdAt: new Date(current.createdAt), updatedAt: new Date(current.updatedAt) }, isAuthenticated: true }
+        : { user: null, isAuthenticated: false };
+      notify();
+    } catch (error) { console.error('Could not refresh account access:', error); }
+  });
+}
+
 export const useAuthStore = (): AuthState => {
   const [, setTick] = useState(0);
   
@@ -130,64 +149,34 @@ export const useAuthStore = (): AuthState => {
     get isAuthenticated() { return state.isAuthenticated; },
 
     login: async (email: string, password: string, role: UserRole) => {
-      // Check localStorage credentials first (for newly registered users)
-      let credential = null;
-      if (typeof window !== 'undefined') {
-        try {
-          const savedCredentials = JSON.parse(localStorage.getItem('userCredentials') || '{}');
-          if (savedCredentials[email] && savedCredentials[email].password === password) {
-            credential = savedCredentials[email];
-          }
-        } catch (error) {
-          console.error('Error loading credentials:', error);
-        }
+      try {
+        const { user } = await accountRequest<{ user: User }>('login', { email, password, role });
+        user.userType = getUserCategory(user);
+        state = { user: { ...user, createdAt: new Date(user.createdAt), updatedAt: new Date(user.updatedAt) }, isAuthenticated: true };
+        notify();
+        await syncManagedUsers().catch((error) => console.error('Could not refresh account directory:', error));
+        return true;
+      } catch (error) {
+        if (error instanceof Error && error.message === 'Invalid credentials') return false;
+        throw error;
       }
+    },
 
-      // Fall back to mockData credentials
-      if (!credential) {
-        credential = Object.values(userCredentials).find(
-          c => c.email === email && c.password === password
-        );
+    restoreSession: async () => {
+      try {
+        const { user } = await accountRequest<{ user: User }>('session');
+        user.userType = getUserCategory(user);
+        state = { user: { ...user, createdAt: new Date(user.createdAt), updatedAt: new Date(user.updatedAt) }, isAuthenticated: true };
+        notify();
+        await syncManagedUsers().catch((error) => console.error('Could not refresh account directory:', error));
+      } catch {
+        state = { user: null, isAuthenticated: false };
+        notify();
       }
-      
-      if (credential) {
-        // Check userManagementStore first (for newly registered users)
-        let user = null;
-        if (typeof window !== 'undefined') {
-          try {
-            const savedUserState = localStorage.getItem('userManagementStore');
-            if (savedUserState) {
-              const parsed = JSON.parse(savedUserState);
-              user = parsed.users.find((u: any) => u.email === email && u.role === role);
-              if (user) {
-                user = {
-                  ...user,
-                  createdAt: new Date(user.createdAt),
-                  updatedAt: new Date(user.updatedAt),
-                };
-              }
-            }
-          } catch (error) {
-            console.error('Error loading user from userManagementStore:', error);
-          }
-        }
-
-        // Fall back to mockUsers
-        if (!user) {
-          user = mockUsers.find(u => u.email === email && u.role === role);
-        }
-
-        if (user && user.isActive) {
-          state = { user, isAuthenticated: true };
-          notify();
-          return true;
-        }
-      }
-      
-      return false;
     },
 
     logout: () => {
+      accountRequest('logout', {}).catch(() => undefined);
       state = { user: null, isAuthenticated: false };
       notify();
     },
@@ -248,8 +237,9 @@ export const useAuthStore = (): AuthState => {
 
     canManipulateOperationsModule: () => {
       if (!state.user) return false;
-      // Operations Manager, Permits Clerk, Shipping Line Clerk, and Administrator can manipulate operations module
+      // Operations Manager, Operations Clerk, Permits Clerk, Shipping Line Clerk, and Administrator can work in Operations.
       return state.user.role === 'operations_manager' || 
+             state.user.role === 'operation_clerk' ||
              state.user.role === 'permits_clerk' ||
              state.user.role === 'shipping_line_clerk' ||
              state.user.role === 'administrator';

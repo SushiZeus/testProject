@@ -1,5 +1,57 @@
 # Project change log
 
+## 2026-11-29 · Shipment status milestones and delivery handoff
+
+- File status segments now show confirmed Tax, Wharfage, Port, Swissport, and Delivery Order payments, permit uploads/completion, and Release/Delivery Order uploads for Air and Sea where applicable.
+- Operations completion remains visible alongside `MOVED_TO_DELIVERY` after later delivery-stage updates, and files with `operationsDoneAt` are included in the Delivery Clerk queue even if their primary status changes.
+- Operations file rows now show `Moved to Delivery` alongside `Operations Completed`, while retaining any applicable Air Swissport status and suppressing duplicate badges.
+- TypeScript project check and Vite production build passed. The build reports bundle-size and mixed-import warnings. The existing local ERP browser tab shows the updated Operations rows with both statuses.
+- Changes are local only; no Netlify deployment or repository push.
+
+## 2026-11-29 · Shared client charge confirmations
+
+- Added SQLite-backed client payment confirmations and proof files for Swissport, Port, and Delivery Order charges. The contact person's Mark Paid action now saves the confirmation centrally before reporting success.
+- Signed-in users refresh confirmed payments from the local service every five seconds. Matching files update their payment flow, proof link, and waiting/paid status; the proof also appears in the file's Documents tab. A contact person's previously saved paid flow with a local data-URL proof is imported when their account opens the updated app.
+- Verified server access rules, proof access, a two-client status overlay, and recovery of an earlier locally saved proof. All 11 focused tests, TypeScript, Vite build, and diff checks passed. The running local endpoint returned an empty shared-payment list, so the attached Swissport example remains pending in the Operations Clerk's current browser copy until the contact person's paid record is published from their browser profile or the payment is confirmed again in the updated workflow.
+- Shipment files outside these client charge payments still live in each browser profile. This change synchronizes payment confirmations for files already present in that profile; it does not replace the full shipment datastore. No Netlify deployment or repository push.
+
+## 2026-11-29 · Restored local test sign-in list
+
+- Restored the collapsible test-account list on the local login page. Original seeded passwords and one-click fill remain available while those passwords still authenticate against the local SQLite account database.
+- After a user changes a password or an Administrator resets it, the list marks that account as changed and no longer shows its original password. Password-change history remains Administrator-only; changed passwords are never exposed by the list.
+- Verification: TypeScript check, Vite build, 8 focused tests, and a live in-app browser check of the expanded list on port 5179 passed. No Netlify deployment or repository push. Existing overlapping uncommitted changes prevent a safe focused commit.
+
+## 2026-11-29 · Local account database and Administrator credential audit
+
+- Added a SQLite account database at `app/data/erp-accounts.sqlite` for local Vite hosting. Registration, sign-in, account edits, activation, and password changes now use the local account API. Passwords are stored as salted verifiers, and the database files are ignored by Git.
+- Added Account Security for every signed-in user to change their own password. Administrators alone can view the account directory and credential change history and reset passwords. HR can still register and manage accounts but cannot view the audit or manage Administrator accounts. The login page's test-password list was temporarily removed during this step and restored in the subsequent change above.
+- Added an Administrator import action for accounts previously saved in the current browser. The browser account snapshot is preserved during directory refresh, user IDs are retained where possible, and the legacy browser credential copy is removed after a successful import.
+- Verification: TypeScript project build, Vite build, 8 focused account/storage/treasury checks, and diff check passed. The running local server at port 5179 returned the account API's expected sign-in-required response; no Netlify deployment or repository push.
+- The database is local to this PC and must be backed up with the project. Existing browser accounts in other browser profiles require import from those profiles. This is a local development service, not a shared production backend.
+
+## 2026-11-29 · Role accounts and Bank & Cash ledger
+
+- Kept user registration under HR Manager and Administrator. New accounts store creator and creation date, follow their assigned role's existing navigation and access rules, and refresh across tabs in the same browser profile. Declaration/Operations assignments, role notifications, HR leave notifications, Shipping Line messages, Finance notifications, and report staff lists now read the saved user directory so newly registered staff participate. Sign-in no longer falls back to a seeded role when a managed account with that email has been reassigned. New local passwords use salted PBKDF2 verifiers; older local credentials migrate after successful sign-in.
+- Added a Bank & Cash module for Finance Manager, Cashier, and Administrator. It stores daily opening and closing balances by account and currency, records deposits/manual expenses, shows the transaction history, and downloads a CSV ledger.
+- Finance/Cashier payment actions for Tax, Wharfage, shipment charges, permits, and petty cash now require Bank or Cash when marked paid. Each office payment creates one keyed expense entry; repeated confirmation is rejected. Earlier paid requests with known amounts can be classified and added through the reconciliation list. The prior cashbook remains an Administrator-only historical view.
+- Verification: TypeScript build, Vite production build, 6 account/storage/treasury tests, credential verifier check, and `git diff --check` passed. The local Vite server returned HTTP 200 on port 5179. No Netlify deployment or repository push.
+- Records remain in each browser profile's local storage because this prototype has no shared backend. Older paid requests lacking an amount need manual reconciliation. The working tree already contained overlapping uncommitted changes, so this work is recorded here but not committed as an isolated Git change.
+
+## 2026-11-28 · Shipment types and Swissport payment display
+
+- Added Re-export and Post Entry to File Opening and new-client KYC, with TIN required for both. New file numbers use `REX` and `PEN`; Sea shipping-line, notification, dashboard, and petty-cash routing include the new types.
+- Matched Air Swissport status and payment-panel badges to recorded payment confirmation. Unpaid requests show Waiting for Swissport Charges Payment; confirmed requests show Swissport Charges Paid and suppress stale pending-client text. Operations and Dashboard status badges wrap so the waiting label remains readable.
+- Kept an existing Swissport payment decision when the Operations Clerk resubmits the same amount or adds an optional charge attachment. A paid amount cannot be changed through that form.
+- The local file `IMP-AIR-2026-0003` has a Swissport payer selection but no Swissport payment confirmation or proof in this browser profile. Its Tax proof belongs to a separate request. The Swissport charge remains pending until its contact person uploads proof and selects Mark Swissport Charges PAID.
+- Saved both supplied screenshots in `CODEX_HANDOFF/incoming/`. Verification: TypeScript check, Vite build, `git diff --check`, and paid/unpaid status scenarios passed. Changes are local only; no Netlify deployment.
+
+## 2026-11-28 · Swissport payment and Operations completion
+
+- Kept the assigned Operations Clerk's charge request and document controls available after cargo verification until Operations is completed. Submitting an Air Swissport amount now sets Waiting for Swissport Charges Payment and starts the existing contact person payer selection and approval path.
+- Preserved Swissport Charges Paid as a visible Air milestone after payment, even when verification or Release Order updates the file status. Air Operations Completed now requires Swissport payment, Release Order, verification, and permit completion. Sea Operations Completed requires Release Order, Delivery Order, verification, and permit completion as requested.
+- Kept any later Sea Port Charges payment request visible while the file remains in Delivery, and preserved the Delivery status when a late charge payment is confirmed. Delivery Clerk notifications now use the managed user list.
+- Saved the supplied screenshot in `CODEX_HANDOFF/incoming/`. Verification: TypeScript check, Vite build, `git diff --check`, and runtime status checks passed. The local browser showed the Swissport request control and amount/optional attachment form for Air file `IMP-AIR-2026-0003` after verification; no payment request was submitted during verification. Local source only, with no Netlify deployment.
+
 ## 2026-11-28 · Air file acknowledgement
 
 - Changed the Air shipment Accept File acknowledgement to assign the Operations Clerk coordination with the Permits Clerk and follow up through completion of cargo clearance. Kept the existing wording for other transport modes.

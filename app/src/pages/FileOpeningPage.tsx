@@ -42,13 +42,15 @@ import { useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { useDocumentStore } from '@/store/documentStore';
-import type { 
-  ShipmentType, ServiceType, TransportMode, DocumentType, Client, User 
+import { useUserManagementStore } from '@/store/userManagementStore';
+import type {
+  ShipmentType, ServiceType, TransportMode, DocumentType, Client, User
 } from '@/types';
 import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import { mockUsers } from '@/data/mockData';
+import { isCompleteClientKyc } from '@/utils/clientKyc';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 
 const documentTypes: { value: DocumentType; label: string }[] = [
   { value: 'commercial_invoice', label: 'Commercial Invoice' },
@@ -69,15 +71,16 @@ const transportModes: { value: TransportMode; label: string; icon: React.Element
 ];
 
 interface FileOpeningPageProps {
-  navigate: (route: AppRoute) => void;
+  navigate: (route: AppRoute, params?: Record<string, string>) => void;
 }
 
 export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
   const { user, hasPermission } = useAuthStore();
-  const { createFile, clients, addClient, files, updateFileStatus } = useFileStore();
+  const { createFile, clients, files, updateFileStatus } = useFileStore();
   const { addNotification } = useNotificationStore();
   const { createRequest } = usePettyCashStore();
   const { getUserAccessibleDocuments, uploadDocument } = useDocumentStore();
+  const { getActiveUsers } = useUserManagementStore();
 
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -95,17 +98,13 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
   const [clientType, setClientType] = useState<'new' | 'existing'>('existing');
   const [selectedClient, setSelectedClient] = useState<string>('');
   const [selectedContactPerson, setSelectedContactPerson] = useState<string>('');
-  const [newClient, setNewClient] = useState({
-    name: '',
-    mobile: '',
-    email: '',
-    tin: '',
-  });
 
   // Shipment state
   const [shipmentType, setShipmentType] = useState<ShipmentType>('IMPORT');
   const [serviceType, setServiceType] = useState<ServiceType>('CLEARANCE'); // NEW: Service type selection
   const [transportMode, setTransportMode] = useState<TransportMode>('AIR');
+  const needsShipmentTin = serviceType !== 'TRANSPORTATION' && shipmentType !== 'TRANSIT';
+  const selectedClientRecord = clients.find((client) => client.id === selectedClient);
 
   // Documents state
   const [selectedDocuments, setSelectedDocuments] = useState<DocumentType[]>([]);
@@ -142,24 +141,9 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
   // Authorization letters state
   const [authorizationLetters, setAuthorizationLetters] = useState<Record<string, File | null>>({});
 
-  // Get all users that can be contact persons (managed by HR)
-  // Exclude specific roles as requested
-  const contactPersons = mockUsers.filter(u => 
-    u.isActive && 
-    ![
-      'driver',
-      'hr_manager', 
-      'finance_manager', 
-      'declaration_manager', 
-      'delivery_clerk', 
-      'shipping_line_clerk',
-      'permits_clerk',
-      'cashier',
-      'transport_manager',
-      'operation_clerk',
-      'managing_director',
-      'administrator'
-    ].includes(u.role)
+  // Contact accounts are created by HR/administrators and linked to one client.
+  const contactPersons = getActiveUsers().filter((candidate) =>
+    candidate.role === 'contact_person' && candidate.clientId === selectedClient
   );
 
   const fileInputRefs = useRef<Record<DocumentType, HTMLInputElement | null>>({} as Record<DocumentType, HTMLInputElement | null>);
@@ -229,17 +213,17 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
 
   const handleFileUpload = (docType: DocumentType, files: FileList | null) => {
     if (!files) return;
-    
+
     const pdfFiles = Array.from(files).filter(f => f.type === 'application/pdf');
     if (pdfFiles.length !== files.length) {
       toast.error('Only PDF files are allowed');
     }
-    
+
     setUploadedFiles(prev => ({
       ...prev,
       [docType]: [...(prev[docType] || []), ...pdfFiles],
     }));
-    
+
     // Clear validation error for this document type
     setValidationErrors(prev => {
       const newErrors = { ...prev };
@@ -282,18 +266,18 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
 
   const handleAuthLetterUpload = (letterType: string, files: FileList | null) => {
     if (!files || files.length === 0) return;
-    
+
     const file = files[0]; // Only take the first file
     if (file.type !== 'application/pdf') {
       toast.error('Only PDF files are allowed for authorization letters');
       return;
     }
-    
+
     setAuthorizationLetters(prev => ({
       ...prev,
       [letterType]: file,
     }));
-    
+
     // Clear validation error for this letter type
     setValidationErrors(prev => {
       const newErrors = { ...prev };
@@ -323,9 +307,9 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
 
   const validateStep = () => {
     const errors: Record<string, boolean> = {};
-    
+
     const validationCase = getValidationCase();
-    
+
     switch (validationCase) {
       case 1:
         if (clientType === 'existing') {
@@ -336,17 +320,23 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             return false;
           }
         } else {
-          if (!newClient.name) errors.clientName = true;
-          if (!newClient.mobile) errors.clientMobile = true;
-          if (!newClient.tin) errors.clientTin = true;
-          
-          if (Object.keys(errors).length > 0) {
-            toast.error('Please fill in all required client fields (highlighted in red)');
-            setValidationErrors(errors);
-            return false;
-          }
+          toast.error('Register the new client and complete KYC from the Client KYC side menu before opening a file');
+          setValidationErrors({ newClientKyc: true });
+          return false;
         }
-        
+        if (needsShipmentTin && !selectedClientRecord?.tin.trim()) {
+          errors.clientTin = true;
+          toast.error('Add the client TIN in Client KYC before opening this shipment file');
+          setValidationErrors(errors);
+          return false;
+        }
+        if (needsShipmentTin && !selectedClientRecord?.tinCertificateUrl) {
+          errors.clientTinCertificate = true;
+          toast.error('Upload the client TIN certificate in Client KYC before opening this shipment file');
+          setValidationErrors(errors);
+          return false;
+        }
+
         // Validate contact person
         if (!selectedContactPerson) {
           errors.contactPerson = true;
@@ -354,7 +344,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
           setValidationErrors(errors);
           return false;
         }
-        
+
         setValidationErrors({});
         return true;
       case 2:
@@ -375,7 +365,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
         if (selectedDocuments.includes('road_consignment_note') && !documentNumbers.roadConsignmentNumber) {
           errors.roadConsignmentNumber = true;
         }
-        
+
         if (Object.keys(errors).length > 0) {
           toast.error('Please fill in all required document numbers');
           setValidationErrors(errors);
@@ -387,20 +377,20 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
         // Validate authorization letters
         const requiredLetters = getRequiredAuthLetters();
         const missingLetters: string[] = [];
-        
+
         for (const letter of requiredLetters) {
           if (!authorizationLetters[letter.key]) {
             errors[letter.key] = true;
             missingLetters.push(letter.label);
           }
         }
-        
+
         if (missingLetters.length > 0) {
           toast.error(`Please upload all required authorization letters (${missingLetters.length} missing)`);
           setValidationErrors(errors);
           return false;
         }
-        
+
         // Mark that auth letters were validated for this transport mode
         setValidationErrors({});
         return true;
@@ -417,7 +407,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             const has20ft = seaFreightDetails.fcl20ftQuantity && parseInt(seaFreightDetails.fcl20ftQuantity) > 0;
             const has40ft = seaFreightDetails.fcl40ftQuantity && parseInt(seaFreightDetails.fcl40ftQuantity) > 0;
             const hasOther = seaFreightDetails.fclContainerOtherDescription.trim().length > 0;
-            
+
             if (!has20ft && !has40ft && !hasOther) {
               errors.fclContainerQuantity = true;
               toast.error('Please specify at least one container type (20ft, 40ft, or other description)');
@@ -460,7 +450,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
               }
             }
           }
-          
+
           if (Object.keys(errors).length > 0) {
             toast.error('Please select an existing document or upload a new document for every selected item');
             setValidationErrors(errors);
@@ -485,20 +475,9 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       let client: Client | undefined;
       let clientId: string | undefined;
 
-      if (clientType === 'new') {
-        const newClientData = addClient({
-          name: newClient.name,
-          mobile: newClient.mobile,
-          email: newClient.email || undefined,
-          tin: newClient.tin,
-        });
-        client = newClientData;
-        clientId = newClientData.id;
-      } else {
-        clientId = selectedClient;
-        client = clients.find((c: Client) => c.id === selectedClient);
-      }
-
+      clientId = selectedClient;
+      client = clients.find((candidate: Client) => candidate.id === selectedClient);
+      if (!client) throw new Error('Select a client before opening the file');
       const documents = selectedDocuments.flatMap(docType => {
         if (getDocumentSelectionMode(docType) === 'existing') {
           // Use existing documents from the system
@@ -535,7 +514,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             url: URL.createObjectURL(file!),
           };
         });
-      
+
       documents.push(...authLetters);
 
       const file = createFile({
@@ -564,7 +543,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       });
 
       if (transportMode === 'SEA') {
-        mockUsers.filter((candidate) => candidate.isActive && candidate.role === 'shipping_line_clerk').forEach((candidate) => {
+        getManagedUsersSnapshot().filter((candidate) => candidate.isActive && candidate.role === 'shipping_line_clerk').forEach((candidate) => {
           addNotification({
             userId: candidate.id,
             title: 'Delivery Order Required',
@@ -656,7 +635,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       return;
     }
 
-    createRequest({
+    const createdRequest = createRequest({
       fileId: selectedFileForCash || undefined,
       requestedBy: user.id,
       amount,
@@ -664,12 +643,14 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       description: pettyCashForm.description,
     });
 
-    addNotification({
-      userId: '5',
-      title: 'New Petty Cash Request',
-      message: `Request for ${pettyCashForm.currency} ${amount.toLocaleString()} ${selectedFileForCash ? `on file ${files.find(f => f.id === selectedFileForCash)?.fileNumber}` : '(General Request)'}`,
+    const nextApproverId = createdRequest.managerId || getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'coo')?.id;
+    if (nextApproverId) addNotification({
+      userId: nextApproverId,
+      title: createdRequest.managerId ? 'Fund request needs your review' : 'Fund request needs COO approval',
+      message: `${user.name} submitted ${createdRequest.requestNumber} for ${pettyCashForm.currency} ${amount.toLocaleString()}.`,
       type: 'info',
       link: '/petty-cash',
+      fileId: createdRequest.fileId,
     });
 
     toast.success('Petty cash request submitted successfully');
@@ -680,153 +661,6 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
 
   const renderStep1 = () => (
     <div className="space-y-6">
-      {/* Client Type Selection */}
-      <div>
-        <Label className="text-base font-medium">Client Type</Label>
-        <RadioGroup
-          value={clientType}
-          onValueChange={(v) => setClientType(v as 'new' | 'existing')}
-          className="flex gap-4 mt-3"
-        >
-          <div className="flex items-center space-x-2">
-            <RadioGroupItem value="existing" id="existing" />
-            <Label htmlFor="existing" className="cursor-pointer">Existing Client</Label>
-          </div>
-          <div className="flex items-center space-x-2">
-            <RadioGroupItem value="new" id="new" />
-            <Label htmlFor="new" className="cursor-pointer">New Client</Label>
-          </div>
-        </RadioGroup>
-      </div>
-
-      {clientType === 'existing' ? (
-        <div className="space-y-2">
-          <Label htmlFor="client">Select Client *</Label>
-          <Select value={selectedClient} onValueChange={(v) => { setSelectedClient(v); setValidationErrors({}); }}>
-            <SelectTrigger className={cn("h-12", validationErrors.selectedClient && "border-red-500 border-2")}>
-              <div className="flex items-center gap-2">
-                <Search className="w-4 h-4 text-gray-400" />
-                <SelectValue placeholder="Search and select client" />
-              </div>
-            </SelectTrigger>
-            <SelectContent>
-              {clients.map((client: Client) => (
-                <SelectItem key={client.id} value={client.id}>
-                  <div>
-                    <p className="font-medium">{client.name}</p>
-                    <p className="text-xs text-gray-500">TIN: {client.tin}</p>
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {validationErrors.selectedClient && (
-            <p className="text-sm text-red-500">Please select a client</p>
-          )}
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="name">Client Name *</Label>
-              <Input
-                id="name"
-                placeholder="Enter client name"
-                value={newClient.name}
-                onChange={(e) => { setNewClient({ ...newClient, name: e.target.value }); setValidationErrors({}); }}
-                className={cn("h-12", validationErrors.clientName && "border-red-500 border-2")}
-              />
-              {validationErrors.clientName && (
-                <p className="text-sm text-red-500">Client name is required</p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="mobile">Mobile Number *</Label>
-              <Input
-                id="mobile"
-                placeholder="+255 XXX XXX XXX"
-                value={newClient.mobile}
-                onChange={(e) => { setNewClient({ ...newClient, mobile: e.target.value }); setValidationErrors({}); }}
-                className={cn("h-12", validationErrors.clientMobile && "border-red-500 border-2")}
-              />
-              {validationErrors.clientMobile && (
-                <p className="text-sm text-red-500">Mobile number is required</p>
-              )}
-            </div>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="space-y-2">
-              <Label htmlFor="email">Email Address</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="client@example.com"
-                value={newClient.email}
-                onChange={(e) => setNewClient({ ...newClient, email: e.target.value })}
-                className="h-12"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tin">TIN Number *</Label>
-              <Input
-                id="tin"
-                placeholder="XXX-XXX-XXX"
-                value={newClient.tin}
-                onChange={(e) => { setNewClient({ ...newClient, tin: e.target.value }); setValidationErrors({}); }}
-                className={cn("h-12", validationErrors.clientTin && "border-red-500 border-2")}
-              />
-              {validationErrors.clientTin && (
-                <p className="text-sm text-red-500">TIN number is required</p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <Separator />
-
-      {/* Contact Person Selection */}
-      <div className="space-y-2">
-        <Label htmlFor="contactPerson">Contact Person *</Label>
-
-        <Select value={selectedContactPerson} onValueChange={(v) => { setSelectedContactPerson(v); setValidationErrors({}); }}>
-          <SelectTrigger className={cn("h-12", validationErrors.contactPerson && "border-red-500 border-2")}>
-            <div className="flex items-center gap-2">
-              <Search className="w-4 h-4 text-gray-400" />
-              <SelectValue placeholder="Select contact person" />
-            </div>
-          </SelectTrigger>
-          <SelectContent className="max-h-60">
-            {contactPersons.map((person: User) => (
-              <SelectItem key={person.id} value={person.id}>
-                <div>
-                  <p className="font-medium">{person.name}</p>
-                  <div className="flex items-center gap-2 text-xs text-gray-500">
-                    <span>{person.email}</span>
-                    <span>•</span>
-                    <span className="capitalize">{person.role.replace(/_/g, ' ')}</span>
-                    {person.department && (
-                      <>
-                        <span>•</span>
-                        <span>{person.department}</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {validationErrors.contactPerson && (
-          <p className="text-sm text-red-500">Please select a contact person</p>
-        )}
-        <p className="text-xs text-gray-500">
-          Select from available users. User list is managed by HR. ({contactPersons.length} users available)
-        </p>
-      </div>
-
-      <Separator />
-
       {/* Service Type Selection */}
       <div>
         <Label className="text-base font-medium">Service Type *</Label>
@@ -881,7 +715,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       {/* Shipment Type */}
       <div>
         <Label className="text-base font-medium">Shipment Type</Label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mt-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3 mt-3">
           {serviceType === 'TRANSPORTATION' ? (
             // For TRANSPORTATION service, only show LOCAL and TRANSIT
             <>
@@ -912,7 +746,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             </>
           ) : (
             // For CLEARANCE and DOCUMENT_HANDOVER, show all shipment types
-            (['IMPORT', 'EXPORT', 'TRANSSHIPMENT', 'TRANSIT'] as ShipmentType[]).map((type) => (
+            (['IMPORT', 'EXPORT', 'TRANSSHIPMENT', 'TRANSIT', 'RE-EXPORT', 'POST ENTRY'] as ShipmentType[]).map((type) => (
               <button
                 key={type}
                 onClick={() => {
@@ -938,6 +772,8 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
           )}
         </div>
       </div>
+
+      <Separator />
 
       {/* Transport Mode */}
       <div>
@@ -985,6 +821,125 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             ))}
         </div>
       </div>
+
+      <Separator />
+
+      {/* Client Type Selection */}
+      <div>
+        <Label className="text-base font-medium">Client Type</Label>
+        <RadioGroup
+          value={clientType}
+          onValueChange={(v) => {
+            const nextType = v as 'new' | 'existing';
+            setClientType(nextType);
+            setValidationErrors({});
+          }}
+          className="flex gap-4 mt-3"
+        >
+          <div className="flex items-center space-x-2">
+            <RadioGroupItem value="existing" id="existing" />
+            <Label htmlFor="existing" className="cursor-pointer">Existing Client</Label>
+          </div>
+          <div className="flex items-center space-x-2">
+            <RadioGroupItem value="new" id="new" />
+            <Label htmlFor="new" className="cursor-pointer">New Client</Label>
+          </div>
+        </RadioGroup>
+      </div>
+
+      {clientType === 'existing' ? (
+        <div className="space-y-2">
+          <Label htmlFor="client">Select Client *</Label>
+          <Select value={selectedClient} onValueChange={(v) => { setSelectedClient(v); setSelectedContactPerson(''); setValidationErrors({}); }}>
+            <SelectTrigger className={cn("h-12", validationErrors.selectedClient && "border-red-500 border-2")}>
+              <div className="flex items-center gap-2">
+                <Search className="w-4 h-4 text-gray-400" />
+                <SelectValue placeholder="Search and select client" />
+              </div>
+            </SelectTrigger>
+            <SelectContent>
+              {clients.map((client: Client) => (
+                <SelectItem key={client.id} value={client.id}>
+                  <div>
+                    <p className="font-medium">{client.name}</p>
+                    <p className="text-xs text-gray-500">{client.mobile}{client.email ? ` · ${client.email}` : ''}</p>
+                  </div>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {validationErrors.selectedClient && (
+            <p className="text-sm text-red-500">Please select a client</p>
+          )}
+          {selectedClientRecord && !isCompleteClientKyc(selectedClientRecord.kyc) && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+              <span>KYC is incomplete for {selectedClientRecord.name}. Please complete the client record from the Client KYC side menu.</span>
+              <Button type="button" size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => navigate('client-kyc')}>Open Client KYC</Button>
+            </div>
+          )}
+          {needsShipmentTin && selectedClientRecord && !selectedClientRecord.tin.trim() && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+              <span>A TIN number is required for this shipment type. Add it to {selectedClientRecord.name}’s Client KYC record.</span>
+              <Button type="button" size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => navigate('client-kyc')}>Open Client KYC</Button>
+            </div>
+          )}
+          {needsShipmentTin && selectedClientRecord && !selectedClientRecord.tinCertificateUrl && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-900">
+              <span>A TIN certificate is required for this shipment type. Upload it to {selectedClientRecord.name}’s Client KYC record.</span>
+              <Button type="button" size="sm" variant="outline" className="border-red-300 text-red-800" onClick={() => navigate('client-kyc', { shipmentType })}>Open Client KYC</Button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-5">
+          <h3 className="font-semibold text-amber-950">New client onboarding starts in Client KYC</h3>
+          <p className="mt-1 text-sm text-amber-900">Register the client and complete KYC from the Documentation Officer side menu. TIN details are required for Import, Export, and Transshipment; Transit clients can register without them.</p>
+          <Button type="button" variant="outline" className="mt-4 border-amber-400 text-amber-950" onClick={() => navigate('client-kyc', { shipmentType })}>Go to Client KYC</Button>
+          {validationErrors.newClientKyc && <p className="mt-3 text-sm font-medium text-red-700">Complete client onboarding in Client KYC before continuing.</p>}
+        </div>
+      )}
+
+      <Separator />
+
+      {/* Contact Person Selection */}
+      <div className="space-y-2">
+        <Label htmlFor="contactPerson">Contact Person *</Label>
+
+        <Select value={selectedContactPerson} onValueChange={(v) => { setSelectedContactPerson(v); setValidationErrors({}); }}>
+          <SelectTrigger className={cn("h-12", validationErrors.contactPerson && "border-red-500 border-2")}>
+            <div className="flex items-center gap-2">
+              <Search className="w-4 h-4 text-gray-400" />
+              <SelectValue placeholder="Select contact person" />
+            </div>
+          </SelectTrigger>
+          <SelectContent className="max-h-60">
+            {contactPersons.map((person: User) => (
+              <SelectItem key={person.id} value={person.id}>
+                <div>
+                  <p className="font-medium">{person.name}</p>
+                  <div className="flex items-center gap-2 text-xs text-gray-500">
+                    <span>{person.email}</span>
+                    <span>•</span>
+                    <span className="capitalize">{person.role.replace(/_/g, ' ')}</span>
+                    {person.department && (
+                      <>
+                        <span>•</span>
+                        <span>{person.department}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {validationErrors.contactPerson && (
+          <p className="text-sm text-red-500">Please select a contact person</p>
+        )}
+        <p className="text-xs text-gray-500">
+          {selectedClient ? contactPersons.length ? `${contactPersons.length} contact account(s) are assigned to this client.` : 'No contact person account is assigned to this client. HR or an administrator must create one in User Management.' : 'Select the client first to see its assigned contact person accounts.'}
+        </p>
+      </div>
     </div>
   );
 
@@ -1001,9 +956,9 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             if (value === 'airway_bill' && transportMode !== 'AIR') return null;
             if (value === 'bill_of_lading' && transportMode !== 'SEA') return null;
             if (value === 'road_consignment_note' && transportMode !== 'ROAD') return null;
-            
+
             const isSelected = selectedDocuments.includes(value);
-            
+
             return (
               <div key={value} className="space-y-2">
                 <div
@@ -1023,7 +978,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                   />
                   <span className="font-medium">{label}</span>
                 </div>
-                
+
                 {/* Document number inputs */}
                 {isSelected && (
                   <div className="ml-7 space-y-3 p-4 bg-gray-50 rounded-lg">
@@ -1045,7 +1000,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                         )}
                       </div>
                     )}
-                    
+
                     {value === 'bill_of_lading' && (
                       <div className="space-y-3">
                         <div className="space-y-2">
@@ -1086,7 +1041,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                         )}
                       </div>
                     )}
-                    
+
                     {value === 'airway_bill' && (
                       <div className="space-y-3">
                         <div className="space-y-2">
@@ -1127,7 +1082,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                         )}
                       </div>
                     )}
-                    
+
                     {value === 'road_consignment_note' && (
                       <div className="space-y-2">
                         <Label htmlFor="roadConsignmentNumber">Consignment Number *</Label>
@@ -1158,7 +1113,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
 
   const renderAuthorizationLettersStep = () => {
     const requiredLetters = getRequiredAuthLetters();
-    
+
     return (
       <div className="space-y-6">
         <div>
@@ -1169,7 +1124,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
           {requiredLetters.map(({ key, label }) => {
             const uploadedFile = authorizationLetters[key];
             const hasError = validationErrors[key];
-            
+
             return (
               <Card key={key} className={cn("border-2", hasError && "border-red-500")}>
                 <CardContent className="p-4">
@@ -1254,7 +1209,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
     if (transportMode !== 'SEA') {
       return renderStep4(); // Skip to cargo description
     }
-    
+
     return (
       <div className="space-y-6">
         <div>
@@ -1403,11 +1358,11 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                     </div>
                   )}
                 </div>
-                
+
                 {validationErrors.fclContainerQuantity && (
                   <p className="text-sm text-red-500">Please specify at least one container type</p>
                 )}
-                
+
                 <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
                   <p className="text-sm text-blue-700">
                     You can select multiple options. For example: 2x 20ft + 3x 40ft containers for a single file.
@@ -1451,8 +1406,8 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
           </div>
           {validationErrors.cargoDescription && (
             <p className="text-sm text-red-500">
-              {cargoDescription.length < 10 
-                ? "Cargo description must be at least 10 characters" 
+              {cargoDescription.length < 10
+                ? "Cargo description must be at least 10 characters"
                 : "Cargo description must not exceed 500 characters"}
             </p>
           )}
@@ -1479,7 +1434,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
               const selectedExistingForType = selectedExistingDocuments[docType] || [];
               const relevantExistingDocs = getRelevantExistingDocuments(docType, accessibleDocuments);
               const selectionMode = getDocumentSelectionMode(docType);
-              
+
               return (
                 <Card key={docType} className={cn("border-2", validationErrors[docType] && "border-red-500")}>
                   <CardContent className="p-4">
@@ -1520,16 +1475,16 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                         )}
                       </div>
                       <Badge variant={
-                        (selectionMode === 'existing' ? selectedExistingForType.length : uploadedFilesForType.length) > 0 
+                        (selectionMode === 'existing' ? selectedExistingForType.length : uploadedFilesForType.length) > 0
                           ? 'default' : 'secondary'
                       }>
-                        {selectionMode === 'existing' 
+                        {selectionMode === 'existing'
                           ? `${selectedExistingForType.length} selected`
                           : `${uploadedFilesForType.length} file(s)`
                         }
                       </Badge>
                     </div>
-                    
+
                     {selectionMode === 'existing' ? (
                       /* Existing Documents Selection */
                       <div className="space-y-3">
@@ -1597,7 +1552,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                           }}
                           className="hidden"
                         />
-                        
+
                         {uploadedFilesForType.length > 0 && (
                           <div className="space-y-2 mb-3">
                             {uploadedFilesForType.map((file, index) => (
@@ -1622,7 +1577,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
                             ))}
                           </div>
                         )}
-                        
+
                         <Button
                           type="button"
                           variant="outline"
@@ -1645,14 +1600,14 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
   };
 
   const renderStep6 = () => {
-    const statusMessage = serviceType === 'CLEARANCE' 
+    const statusMessage = serviceType === 'CLEARANCE'
       ? 'The file has been created and is now waiting for declaration.'
       : `The file has been created and routed to Commercial Department for ${serviceType.replace('_', ' ').toLowerCase()} processing.`;
-    
+
     const statusBadge = serviceType === 'CLEARANCE'
       ? 'WAITING FOR DECLARATION'
       : 'WAITING FOR ACCOUNTS';
-    
+
     const statusColor = serviceType === 'CLEARANCE'
       ? 'bg-amber-100 text-amber-700 hover:bg-amber-100'
       : 'bg-blue-100 text-blue-700 hover:bg-blue-100';
@@ -1668,7 +1623,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
         <p className="text-gray-500 mb-6">
           {statusMessage}
         </p>
-        
+
         <div className="bg-gray-50 rounded-lg p-6 max-w-md mx-auto mb-6">
           <p className="text-sm text-gray-500 mb-2">File Number</p>
           <p className="text-3xl font-mono font-bold text-blue-600">
@@ -1688,7 +1643,6 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             setCreatedFile(null);
             setSelectedClient('');
             setSelectedContactPerson('');
-            setNewClient({ name: '', mobile: '', email: '', tin: '' });
             setSelectedDocuments([]);
             setUploadedFiles({} as Record<DocumentType, File[]>);
             setSelectedExistingDocuments({} as Record<DocumentType, string[]>);
@@ -1711,7 +1665,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       { number: 2, title: 'Documents & Numbers', description: 'Select documents and enter numbers' },
       { number: 3, title: 'Authorization Letters', description: 'Upload required authorization letters' },
     ];
-    
+
     if (transportMode === 'SEA') {
       baseSteps.push({ number: 4, title: 'SEA Freight Details', description: 'Container type and specifications' });
       baseSteps.push({ number: 5, title: 'Cargo Description', description: 'Describe the cargo' });
@@ -1722,7 +1676,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
       baseSteps.push({ number: 5, title: 'Documents', description: 'Select existing or upload new documents' });
       baseSteps.push({ number: 6, title: 'Confirmation', description: 'File creation complete' });
     }
-    
+
     return baseSteps;
   };
 
@@ -1732,19 +1686,21 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
   return (
     <div className="max-w-4xl mx-auto">
       {/* Page Header */}
-      <div className="mb-8 flex items-center justify-between">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">File Opening</h1>
           <p className="text-gray-500 mt-1">
             Create a new shipment file and upload required documents
           </p>
         </div>
+        <div className="flex flex-wrap items-center gap-2">
         {hasPermission('create_petty_cash_request') && (
           <Button onClick={() => setPettyCashDialogOpen(true)}>
             <DollarSign className="w-4 h-4 mr-2" />
             Request Petty Cash
           </Button>
         )}
+        </div>
       </div>
 
       {/* Progress Steps */}
@@ -1808,7 +1764,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             <ArrowLeft className="w-4 h-4 mr-2" />
             Previous
           </Button>
-          
+
           {step < maxStep - 1 ? (
             <Button onClick={() => validateStep() && setStep(step + 1)}>
               Next
@@ -1845,7 +1801,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
               Create a petty cash request with or without a file
             </DialogDescription>
           </DialogHeader>
-          
+
           <div className="space-y-4 py-4">
             <div className="space-y-2">
               <Label>File (Optional)</Label>
@@ -1908,7 +1864,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
 
             <div className="p-3 bg-blue-50 rounded-lg">
               <p className="text-sm text-blue-700">
-                {selectedFileForCash 
+                {selectedFileForCash
                   ? `Request will be linked to file: ${files.find(f => f.id === selectedFileForCash)?.fileNumber}`
                   : 'This will be a general petty cash request (not linked to any file)'}
               </p>
@@ -1923,7 +1879,7 @@ export function FileOpeningPage({ navigate }: FileOpeningPageProps) {
             }}>
               Cancel
             </Button>
-            <Button 
+            <Button
               onClick={handlePettyCashRequest}
               disabled={!pettyCashForm.amount || !pettyCashForm.description}
             >

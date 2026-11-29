@@ -44,16 +44,18 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { useDocumentStore } from '@/store/documentStore';
 import type { FileStatus, ShipmentFile, User, CargoVerificationForm, VerificationAnswer } from '@/types';
 import type { AppRoute } from '@/App';
-import { mockUsers, getOperationClerkWorkload } from '@/data/mockData';
+import { getOperationClerkWorkload } from '@/data/mockData';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest, isSwissportChargesPaid } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { PermitPaymentPanel } from '@/components/PermitPaymentPanel';
+import { hasPermitWorkflow, permitsAlreadyCompleted, permitsReadyToProceed } from '@/utils/permitWorkflow';
 import { createBrandedPdfFile } from '@/utils/createBrandedPdfFile';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { getDeclarationPaymentContactIds } from '@/utils/declarationPaymentAccess';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 
 interface WorkloadCardProps {
   clerk: User;
@@ -252,65 +254,53 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   });
   const [verificationForm, setVerificationForm] = useState<CargoVerificationForm>(emptyVerificationForm());
 
-  const operationClerks = mockUsers.filter((u: User) => u.role === 'operation_clerk');
+  const operationClerks = getManagedUsersSnapshot().filter((u: User) => u.role === 'operation_clerk' && u.isActive);
   const canManipulate = canManipulateOperationsModule();
   const fileHasDocument = (file: ShipmentFile, matches: string[]) =>
     file.documents.some((document) => matches.some((match) => document.documentName.toLowerCase().includes(match)));
   const hasReleaseOrder = (file: ShipmentFile) => !!file.releaseOrderUrl || fileHasDocument(file, ['release order']);
   const hasDeliveryOrder = (file: ShipmentFile) => !!file.deliveryOrderDocumentUrl || file.documents.some((document) => {
     const name = document.documentName.toLowerCase();
-    return name.includes('delivery order') && !name.includes('invoice');
+    return name.includes('delivery order') && !/(invoice|charge|payment|proof|drop.?off)/.test(name);
   });
-  const hasDeliveryOrderPayment = (file: ShipmentFile) =>
-    file.doPaymentRequestStatus === 'PAID' ||
-    !!file.deliveryOrderPaymentsDoneAt ||
-    !!file.deliveryOrderPaidAt ||
-    !!file.deliveryOrderApplicationPayment && file.deliveryOrderApplicationPayment.status === 'PAID';
   const canUploadPortCharges = (file: ShipmentFile) => hasReleaseOrder(file) && hasDeliveryOrder(file);
-  const canUploadAirReleaseOrder = (file: ShipmentFile) => file.transportMode !== 'AIR' || (!!file.taxPaymentConfirmed && !!file.swissportChargesPaidAt);
+  const canUploadAirReleaseOrder = (file: ShipmentFile) => file.transportMode !== 'AIR' || (!!file.taxPaymentConfirmed && isSwissportChargesPaid(file));
   const airReleaseOrderBlockReason = (file: ShipmentFile) =>
     !file.taxPaymentConfirmed ? 'Waiting for taxes to be paid' :
-    !file.swissportChargesPaidAt ? 'Waiting for Swissport charges to be paid' :
+    !isSwissportChargesPaid(file) ? 'Waiting for Swissport charges to be paid' :
     'Upload Release Order';
   const hasPortChargesRequestData = (file: ShipmentFile) => hasPortChargesRequest(file) || file.documents.some((document) => {
     const name = document.documentName.toLowerCase();
     return name.includes('port charge');
   });
-  const hasPortChargesPayment = (file: ShipmentFile) => !!file.portChargesPaidAt || file.status === 'PORT_CHARGES_PAID';
   const hasCargoVerification = (file: ShipmentFile) =>
     !!file.cargoVerificationCompletedAt || !!file.cargoVerificationForm || !!file.cargoVerificationDocumentUrl;
   const isPermitPaymentConfirmed = (permit: NonNullable<ShipmentFile['requiredPermits']>[number]) =>
     !!permit.paidAt || permit.paymentFlow?.status === 'PAID';
-  const permitsAreComplete = (file: Pick<ShipmentFile, 'requiredPermits' | 'permitsDoneAt' | 'status'>) =>
-    !file.requiredPermits?.length || !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.requiredPermits.every((permit) => !!permit.permitUrl && !!permit.permitApprovedAt && (permit.permitAvailable !== false || (!!permit.invoiceUrl && isPermitPaymentConfirmed(permit))));
-  const hasPendingPermits = (file: Pick<ShipmentFile, 'requiredPermits' | 'permitsDoneAt' | 'status'>) => !!file.requiredPermits?.length && !permitsAreComplete(file);
+  const permitsAreComplete = (file: ShipmentFile) => !hasPermitWorkflow(file) || permitsAlreadyCompleted(file);
+  const hasPendingPermits = (file: ShipmentFile) => hasPermitWorkflow(file) && !permitsAreComplete(file);
   const canConfirmShipmentChargePayment = (file: ShipmentFile) =>
     user?.role === 'finance_manager' || user?.role === 'cashier' || user?.role === 'operations_manager' ||
     (user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id);
   const canMarkAirOperationsDone = (file: ShipmentFile) =>
-    !!file.taxPaymentConfirmed && !!file.releaseOrderUrl && hasSwissportChargesRequest(file) && !!file.swissportChargesPaidAt &&
-    !!file.cargoVerificationCompletedAt && !!file.cargoVerificationForm &&
-    (!file.requiredPermits?.length || !!file.permitsDoneAt);
+    hasReleaseOrder(file) && hasSwissportChargesRequest(file) && isSwissportChargesPaid(file) &&
+    hasCargoVerification(file) &&
+    permitsAreComplete(file);
   const canMarkSeaOperationsDone = (file: ShipmentFile) =>
-    hasReleaseOrder(file) && hasDeliveryOrder(file) && hasDeliveryOrderPayment(file) && hasPortChargesRequestData(file) &&
-    hasPortChargesPayment(file) && hasCargoVerification(file) && permitsAreComplete(file);
+    hasReleaseOrder(file) && hasDeliveryOrder(file) && hasCargoVerification(file) && permitsAreComplete(file);
   const seaOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
     !hasReleaseOrder(file) ? 'Upload Release Order first' :
     !hasDeliveryOrder(file) ? 'WAITING FOR DELIVERY ORDER' :
-    !hasDeliveryOrderPayment(file) ? 'WAITING FOR DELIVERY ORDER PAYMENT' :
-    !hasPortChargesRequestData(file) ? 'Enter Port Charges amount first' :
-    !hasPortChargesPayment(file) ? 'Waiting for Port Charges payment' :
     !hasCargoVerification(file) ? 'Complete the cargo verification form first' :
-    'Select to mark operations done';
+    'Select to mark operations completed';
   const airOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
-    !file.taxPaymentConfirmed ? 'Waiting for taxes to be paid' :
-    !file.releaseOrderUrl ? 'Upload Release Order first' :
     !hasSwissportChargesRequest(file) ? 'Enter Swissport charges first' :
-    !file.swissportChargesPaidAt ? 'Waiting for Swissport charges payment' :
-    !file.cargoVerificationCompletedAt || !file.cargoVerificationForm ? 'Complete the cargo verification form first' :
-    'Select to mark operations done';
+    !isSwissportChargesPaid(file) ? 'Waiting for Swissport charges payment' :
+    !hasReleaseOrder(file) ? 'Upload Release Order first' :
+    !hasCargoVerification(file) ? 'Complete the cargo verification form first' :
+    'Select to mark operations completed';
 
   const operationFiles = files.filter((f: ShipmentFile) =>
     f.status === 'READY_FOR_OPERATIONS' ||
@@ -428,11 +418,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   };
 
   const handlePermitsDone = () => {
-    if (!selectedFile || !user) return;
-
-    // Check if permit document is uploaded
-    if (!selectedFile.permitDocumentUrl) {
-      toast.error('Please upload permit document before marking as done');
+    if (!selectedFile || !user || user.role !== 'permits_clerk') return;
+    if (!hasPermitWorkflow(selectedFile) || !permitsReadyToProceed(selectedFile) || permitsAlreadyCompleted(selectedFile)) {
+      toast.error('Confirm payment for each invoiced permit, or upload and approve available permits, before proceeding');
       return;
     }
 
@@ -447,17 +435,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       }
     );
 
-    // Notify operations manager
-    addNotification({
-      userId: '5', // Operations Manager
-      title: 'Permits Completed',
-      message: `Permits for file ${selectedFile.fileNumber} have been completed`,
-      type: 'success',
-      fileId: selectedFile.id,
-      link: '/operations',
-    });
+    const recipients = new Set([selectedFile.assignedOperationClerkId, ...getManagedUsersSnapshot().filter((candidate) => candidate.isActive && candidate.role === 'operations_manager').map((candidate) => candidate.id)].filter((id): id is string => !!id));
+    recipients.forEach((userId) => addNotification({ userId, title: 'Permits Complete · Operations can proceed', message: `Permits for file ${selectedFile.fileNumber} are complete. Continue the clearance procedures.`, type: 'success', fileId: selectedFile.id, link: `/files/${selectedFile.id}` }));
 
-    toast.success('Permits marked as done - File ready for next stage');
+    toast.success('Permits Complete — file is ready for Operations');
     setPermitsDoneDialogOpen(false);
     setSelectedFile(null);
   };
@@ -482,7 +463,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     );
 
     // Put the permit invoice in both Finance and Cashier notification queues.
-    mockUsers.filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
+    getManagedUsersSnapshot().filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
       .forEach((candidate) => addNotification({
         userId: candidate.id,
         title: 'Permit Payment Required',
@@ -498,25 +479,49 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     setSelectedFile(null);
   };
 
-  const handlePermitDocumentUpload = () => {
-    if (!selectedFile || !user) return;
+  const handlePermitDocumentUpload = async () => {
+    if (!selectedFile || !user || user.role !== 'permits_clerk') return;
+    if (selectedFile.status !== 'PERMIT_PAYMENTS_DONE' && selectedFile.permitPaymentFlow?.status !== 'PAID' && !selectedFile.permitPaymentsDoneAt && !selectedFile.permitsDoneAt) {
+      toast.error('Permit payment must be confirmed before uploading the permit');
+      return;
+    }
 
     if (!permitForm.documentFile) {
       toast.error('Please select the permit document to upload');
       return;
     }
 
-    // Update file with permit document
+    let document;
+    try {
+      document = await uploadDocument({
+        file: permitForm.documentFile,
+        category: 'shipment',
+        subCategory: 'permit',
+        description: `Issued permit for file ${selectedFile.fileNumber}`,
+        tags: [selectedFile.fileNumber, 'permit'],
+        relatedFileId: selectedFile.id,
+        visibility: 'public',
+      }, user.id);
+    } catch {
+      toast.error('Could not save the permit document. Please try again.');
+      return;
+    }
+    addDocument(selectedFile.id, {
+      id: document.id, fileId: selectedFile.id, documentType: 'other',
+      documentName: document.originalName, fileUrl: document.fileUrl,
+      uploadedBy: user.id, uploadedAt: new Date(),
+    });
     updateFileStatus(
       selectedFile.id,
-      'PERMIT_PAYMENTS_DONE',
+      permitsAlreadyCompleted(selectedFile) ? selectedFile.status : 'PERMIT_PAYMENTS_DONE',
       user.id,
       {
-        permitDocumentUrl: URL.createObjectURL(permitForm.documentFile),
+        permitDocumentUrl: document.fileUrl,
+        assignedPermitsClerkId: user.id,
       }
     );
 
-    toast.success('Permit document uploaded - Ready to mark permits as done');
+    toast.success(permitsAlreadyCompleted(selectedFile) ? 'Optional permit document uploaded; Permits Complete remains active' : 'Optional permit document uploaded. Select Proceed after payment confirmation.');
     setPermitDocumentDialogOpen(false);
     setPermitForm({ invoiceFile: null, documentFile: null });
     setSelectedFile(null);
@@ -574,14 +579,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     );
 
     // Notify finance
-    addNotification({
-      userId: '11', // Finance Manager
+    getManagedUsersSnapshot().filter((candidate) => candidate.role === 'finance_manager' && candidate.isActive).forEach((candidate) => addNotification({
+      userId: candidate.id,
       title: 'Delivery Order Payment Required',
       message: `Delivery order invoice uploaded for file ${selectedFile.fileNumber}`,
       type: 'info',
       fileId: selectedFile.id,
       link: '/operations',
-    });
+    }));
 
     toast.success('Delivery order invoice uploaded - Waiting for payment');
     setDeliveryOrderDialogOpen(false);
@@ -701,7 +706,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     );
 
     if (selectedFile.transportMode === 'SEA') {
-      mockUsers.filter((candidate) => candidate.role === 'shipping_line_clerk' && candidate.isActive).forEach((candidate) => addNotification({
+      getManagedUsersSnapshot().filter((candidate) => candidate.role === 'shipping_line_clerk' && candidate.isActive).forEach((candidate) => addNotification({
         userId: candidate.id,
         title: 'Delivery Order Required',
         message: `File ${selectedFile.fileNumber} has a Release Order and is waiting for its Delivery Order.`,
@@ -744,7 +749,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
     updateFileStatus(
       selectedFile.id,
-      selectedFile.status,
+      selectedFile.operationsDoneAt ? selectedFile.status : 'WAITING_FOR_PORT_CHARGES_PAYMENT',
       user.id,
       {
         portChargesUrl: invoiceUrl,
@@ -780,6 +785,12 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       toast.error('Enter the Swissport Charges amount');
       return;
     }
+    const sameAmount = amount === selectedFile.swissportChargesAmount;
+    const alreadyPaid = isSwissportChargesPaid(selectedFile);
+    if (alreadyPaid && !sameAmount) {
+      toast.error('This Swissport charge is already paid. Its amount cannot be changed here.');
+      return;
+    }
 
     let invoiceUrl: string | undefined = selectedFile.swissportChargesUrl;
     if (swissportChargesFile) {
@@ -791,9 +802,22 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         return;
       }
     }
+    if (sameAmount && (alreadyPaid || !!selectedFile.swissportChargesPayment?.status)) {
+      if (invoiceUrl !== selectedFile.swissportChargesUrl) {
+        updateFileStatus(selectedFile.id, selectedFile.status, user.id, { swissportChargesUrl: invoiceUrl });
+        toast.success('Swissport attachment updated; the payment decision is unchanged');
+      } else {
+        toast.info('Swissport charge is unchanged; the payment decision is unchanged');
+      }
+      setSwissportChargesDialogOpen(false);
+      setSwissportChargesFile(null);
+      setSwissportChargesAmount('');
+      setSelectedFile(null);
+      return;
+    }
     updateFileStatus(
       selectedFile.id,
-      selectedFile.status,
+      'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT',
       user.id,
       {
         swissportChargesUrl: invoiceUrl,
@@ -880,7 +904,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       permitsDoneAt: undefined,
       assignedPermitsClerkId: user.id,
     });
-    mockUsers.filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
+    getManagedUsersSnapshot().filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
       .forEach((candidate) => addNotification({
         userId: candidate.id,
         title: 'Permit Payment Required',
@@ -919,7 +943,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
         description: `Issued ${permit.name} permit for file ${file.fileNumber}`,
         tags: [file.fileNumber, 'permit', permit.name],
         relatedFileId: file.id,
-        visibility: 'role_specific',
+        visibility: 'public',
       }, user.id);
     } catch {
       toast.error('Could not save the permit. Please try again.');
@@ -974,67 +998,19 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     const requiredPermits = (file.requiredPermits || []).map((item) => item.id === permitId
       ? { ...item, permitApprovedAt: new Date(), permitApprovedBy: user.id }
       : item);
-    const allApproved = requiredPermits.length > 0 && requiredPermits.every((item) =>
-      !!item.permitUrl && !!item.permitApprovedAt && (item.permitAvailable !== false || (!!item.invoiceUrl && isPermitPaymentConfirmed(item)))
-    );
-    updateFileStatus(file.id, allApproved ? 'PERMITS_DONE' : file.status, user.id, {
-      requiredPermits,
-      ...(allApproved ? { permitsDoneAt: new Date(), assignedPermitsClerkId: user.id } : {}),
-    });
-    if (allApproved) {
-      addNotification({ userId: '5', title: 'Permits Done', message: `All required permits are approved for file ${file.fileNumber}`, type: 'success', fileId: file.id, link: '/operations' });
-    }
-    toast.success(allApproved ? 'All permits approved and shared with the operations team' : `${permit.name} approved and shared with users`);
+    updateFileStatus(file.id, file.status, user.id, { requiredPermits, assignedPermitsClerkId: user.id });
+    toast.success(`${permit.name} approved.`);
   };
   const handleOperationsDone = (file: ShipmentFile) => {
     if (!user) return;
-
-    if (file.requiredPermits?.length && !permitsAreComplete(file)) {
-      toast.error('WAITING FOR PERMIT - all selected permits must be paid and marked PERMITS DONE');
-      return;
-    }
-
-    // 1. Validate that release order is uploaded
-    if (!hasReleaseOrder(file)) {
-      toast.error('Release order must be uploaded before marking operations as done');
-      return;
-    }
-
-    if (file.transportMode === 'SEA' && !hasDeliveryOrder(file)) {
-      toast.error('Delivery Order must be uploaded before marking operations as done');
-      return;
-    }
-
-    // 2. Validate that appropriate charges are UPLOADED based on transport mode
-    if (file.transportMode === 'SEA' && !hasPortChargesRequestData(file)) {
-      toast.error('Port Charges amount must be entered before marking operations as done');
-      return;
-    }
-
-    if (file.transportMode === 'AIR' && !hasSwissportChargesRequest(file)) {
-      toast.error('Swissport Charges amount must be entered before marking operations as done');
-      return;
-    }
-
-    if (file.transportMode === 'AIR' && !file.taxPaymentConfirmed) {
-      toast.error('Taxes must be paid before an Air shipment can complete Operations');
-      return;
-    }
-
-    // 3. Validate that appropriate charges are PAID
-    if (file.transportMode === 'SEA' && !hasPortChargesPayment(file)) {
-      toast.error('Port charges must be PAID by Finance before marking operations as done');
-      return;
-    }
-
-    if (file.transportMode === 'AIR' && !file.swissportChargesPaidAt) {
-      toast.error('Swissport charges must be PAID by Finance before marking operations as done');
-      return;
-    }
-
-    // 4. Validate that cargo verification form is completed
-    if (!hasCargoVerification(file)) {
-      toast.error('Cargo verification form must be completed before marking operations as done');
+    if (file.status === 'OPERATIONS_DONE' || file.operationsDoneAt) return;
+    const blockReason = file.transportMode === 'AIR'
+      ? !canMarkAirOperationsDone(file) && airOperationsBlockReason(file)
+      : file.transportMode === 'SEA'
+        ? !canMarkSeaOperationsDone(file) && seaOperationsBlockReason(file)
+        : 'Operations completion is available for Air and Sea shipments here';
+    if (blockReason) {
+      toast.error(blockReason);
       return;
     }
 
@@ -1048,12 +1024,12 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       } as Partial<ShipmentFile>
     );
 
-    // Notify active delivery clerks - the Operations Done status moves the file into their queue.
-    mockUsers.filter((candidate) => candidate.isActive && candidate.role === 'delivery_clerk').forEach((deliveryClerk) => {
+    // Notify active delivery clerks - the Operations Completed status moves the file into their queue.
+    getManagedUsersSnapshot().filter((candidate) => candidate.isActive && candidate.role === 'delivery_clerk').forEach((deliveryClerk) => {
       addNotification({
         userId: deliveryClerk.id,
-        title: 'Operations Complete - Ready for Delivery',
-        message: `File ${file.fileNumber} operations complete and verified. Please arrange delivery and request a driver.`,
+        title: 'Operations Completed - Ready for Delivery',
+        message: `File ${file.fileNumber} operations completed and verified. Please arrange delivery and request a driver.`,
         type: 'success',
         fileId: file.id,
         link: '/delivery',
@@ -1063,7 +1039,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     // Notify operations manager
     addNotification({
       userId: '5', // Operations Manager
-      title: 'Operations Complete',
+      title: 'Operations Completed',
       message: `File ${file.fileNumber} operations marked as done and moved to delivery`,
       type: 'success',
       fileId: file.id,
@@ -1076,6 +1052,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
   // ── Cargo Verification Form ──────────────────────────────────────────────
   const handleOpenVerificationForm = (file: ShipmentFile) => {
+    if (user?.role !== 'operation_clerk' || file.assignedOperationClerkId !== user.id) return;
     setSelectedFile(file);
     // Pre-fill from existing data if already partially filled
     if (file.cargoVerificationForm) {
@@ -1107,7 +1084,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
   };
 
   const handleSubmitVerificationForm = async () => {
-    if (!selectedFile || !user) return;
+    if (!selectedFile || !user || user.role !== 'operation_clerk' || selectedFile.assignedOperationClerkId !== user.id) return;
 
     // Validate all YES/NO questions are answered
     const questions: (keyof CargoVerificationForm)[] = [
@@ -1173,7 +1150,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       toast.error('Could not save the verification form to Documents. Please try again.');
       return;
     }
-    const verificationStatus = selectedFile.transportMode === 'AIR' && hasSwissportChargesRequest(selectedFile) && !selectedFile.swissportChargesPaidAt
+    const verificationStatus = selectedFile.transportMode === 'AIR' && hasSwissportChargesRequest(selectedFile) && !isSwissportChargesPaid(selectedFile)
       ? 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
       : 'VERIFICATION_FORM_COMPLETED';
     updateFileStatus(
@@ -1470,8 +1447,18 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                             {user?.role === 'permits_clerk' ? (
                               <Badge variant="secondary" className="text-xs">{hasPendingPermits(file) ? 'PERMITS REQUIRED' : 'PERMIT REVIEW'}</Badge>
                             ) : (() => {
-                                const status = getOperationsFileStatuses(file)[0] || file.status;
-                                return <Badge variant="secondary" className={cn('max-w-48 truncate text-xs', statusColors[status])} title={status.replace(/_/g, ' ')}>{status.replace(/_/g, ' ')}</Badge>;
+                                const statuses = getOperationsFileStatuses(file);
+                                const primaryStatus = statuses[0] || file.status;
+                                const swissportStatus = file.transportMode === 'AIR'
+                                  ? statuses.find((status) => status !== primaryStatus && /SWISSPORT/.test(status))
+                                  : undefined;
+                                const deliveryStatus = statuses.find((status) => status === 'MOVED_TO_DELIVERY');
+                                const visibleStatuses = [...new Set([primaryStatus, swissportStatus, deliveryStatus].filter((status): status is FileStatus => !!status))];
+                                return <div className="flex min-w-56 flex-wrap gap-1.5">
+                                  {visibleStatuses.map((status) => (
+                                    <Badge key={status} variant="secondary" className={cn('max-w-64 whitespace-normal break-words text-left text-xs leading-snug', statusColors[status])}>{formatShipmentStatus(status)}</Badge>
+                                  ))}
+                                </div>;
                               })()}
                           </td>
                           <td className="py-4 px-4">
@@ -1501,14 +1488,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                               {/* OPERATION CLERK UPLOADS - Only for assigned user */}
                               {(user?.role === 'operation_clerk' || user?.role === 'operations_manager') &&
                                file.assignedOperationClerkId === user?.id &&
-                               (file.status === 'WAITING_FOR_RELEASE_ORDER' ||
-                                file.status === 'TAXES_PAID' ||
-                                file.status === 'RELEASE_ORDER_RECEIVED' ||
-                                file.status === 'WAITING_FOR_DELIVERY_ORDER' ||
-                                file.status === 'DELIVERY_ORDER_SUBMITTED' ||
-                                file.status === 'DELIVERY_ORDER_PAYMENTS_DONE' ||
-                                file.status === 'WAITING_FOR_PORT_CHARGES_PAYMENT' ||
-                                file.status === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT') && (
+                               !file.operationsDoneAt && file.status !== 'OPERATIONS_DONE' && (
                                 <>
                                   {/* Upload Verification Photos */}
                                   <Button
@@ -1617,7 +1597,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                         setSwissportChargesDialogOpen(true);
                                       }}
                                       className={hasSwissportChargesRequest(file) ? 'bg-green-50 border-green-300' : ''}
-                                      title="Create or update the Swissport Charges fund request"
+                                      title={isSwissportChargesPaid(file) ? 'Add an optional attachment without changing the paid charge' : 'Create or update the Swissport Charges fund request'}
                                     >
                                       <Upload className="w-3 h-3 mr-1" />
                                       {hasSwissportChargesRequest(file) ? '✓ Swissport' : 'Swissport Charges'}
@@ -1626,9 +1606,23 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                 </>
                               )}
 
+                              {file.transportMode === 'SEA' && !!file.operationsDoneAt &&
+                               (user?.role === 'operation_clerk' || user?.role === 'operations_manager') &&
+                               file.assignedOperationClerkId === user.id && canUploadPortCharges(file) && (
+                                <Button size="sm" variant="outline" onClick={() => {
+                                  setSelectedFile(file);
+                                  setPortChargesAmount(file.portChargesAmount?.toString() || '');
+                                  setPortChargesFile(null);
+                                  setPortChargesDialogOpen(true);
+                                }}>
+                                  <Upload className="mr-1 h-3 w-3" />
+                                  {hasPortChargesRequestData(file) ? 'Update Port Charges' : 'Request Port Charges Payment'}
+                                </Button>
+                              )}
+
                               {file.transportMode === 'SEA' && hasPortChargesRequestData(file) && <ShipmentChargePaymentPanel file={file} chargeType="PORT" invoiceUrl={file.portChargesUrl} amount={file.portChargesAmount} currency={file.portChargesCurrency} />}
                               {file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && <ShipmentChargePaymentPanel file={file} chargeType="SWISSPORT" invoiceUrl={file.swissportChargesUrl} amount={file.swissportChargesAmount} currency={file.swissportChargesCurrency} />}
-                              {canConfirmShipmentChargePayment(file) && file.transportMode === 'AIR' && file.swissportChargesPaidAt && (
+                              {canConfirmShipmentChargePayment(file) && file.transportMode === 'AIR' && isSwissportChargesPaid(file) && (
                                 <Button size="sm" disabled className="bg-green-600 text-white opacity-100">
                                   <CheckCircle className="w-3 h-3 mr-1" /> SWISSPORT PAID
                                 </Button>
@@ -1639,11 +1633,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                 </Button>
                               )}
 
-                              {/* OPERATIONS DONE - SEA button stays visible until all required steps are complete */}
+                              {/* OPERATIONS COMPLETED - SEA button stays visible until all required steps are complete */}
                               {user?.role === 'operation_clerk' &&
                                file.assignedOperationClerkId === user?.id &&
                                file.transportMode === 'SEA' &&
-                               file.status !== 'OPERATIONS_DONE' && (
+                               file.status !== 'OPERATIONS_DONE' && !file.operationsDoneAt && (
                                 <Button
                                   size="sm"
                                   disabled={!canMarkSeaOperationsDone(file)}
@@ -1652,20 +1646,20 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                   title={seaOperationsBlockReason(file)}
                                 >
                                   <CheckCircle className="w-3 h-3 mr-1" />
-                                  OPERATIONS DONE
+                                  Operations Completed
                                 </Button>
                               )}
-                              {user?.role === 'operation_clerk' && file.assignedOperationClerkId === user?.id && file.transportMode === 'SEA' && file.status !== 'OPERATIONS_DONE' && !canMarkSeaOperationsDone(file) && (
+                              {user?.role === 'operation_clerk' && file.assignedOperationClerkId === user?.id && file.transportMode === 'SEA' && file.status !== 'OPERATIONS_DONE' && !file.operationsDoneAt && !canMarkSeaOperationsDone(file) && (
                                 <span className="w-full basis-full text-xs font-medium text-amber-700" role="status">
                                   {seaOperationsBlockReason(file)}
                                 </span>
                               )}
 
-                              {/* AIR OPERATIONS DONE stays visible while requirements are pending */}
+                              {/* AIR OPERATIONS COMPLETED stays visible while requirements are pending */}
                               {user?.role === 'operation_clerk' &&
                                file.assignedOperationClerkId === user?.id &&
                                file.transportMode === 'AIR' &&
-                               file.status !== 'OPERATIONS_DONE' && (
+                               file.status !== 'OPERATIONS_DONE' && !file.operationsDoneAt && (
                                 <Button
                                   size="sm"
                                   disabled={!canMarkAirOperationsDone(file)}
@@ -1674,7 +1668,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                   title={airOperationsBlockReason(file)}
                                 >
                                   <CheckCircle className="w-3 h-3 mr-1" />
-                                  OPERATIONS DONE
+                                  Operations Completed
                                 </Button>
                               )}
 
@@ -1694,24 +1688,8 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                 </Button>
                               )}
 
-                              {/* CARGO VERIFICATION FORM - REQUIRED BEFORE DELIVERY (Purple for pending) */}
-                              {user?.role === 'operation_clerk' &&
-                               file.assignedOperationClerkId === user?.id &&
-                               file.status === 'VERIFICATION_FORM_PENDING' &&
-                               !file.cargoVerificationForm && (
-                                <Button
-                                  size="sm"
-                                  onClick={() => handleOpenVerificationForm(file)}
-                                  className="bg-purple-600 hover:bg-purple-700 text-white animate-pulse"
-                                  title="REQUIRED: Fill verification form before driver assignment"
-                                >
-                                  <ClipboardList className="w-3 h-3 mr-1" />
-                                  Fill Verification Form (Required)
-                                </Button>
-                              )}
-
                               {/* VIEW/PRINT VERIFICATION FORM - After form is completed */}
-                              {file.cargoVerificationForm && (
+                              {user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id && file.cargoVerificationForm && (
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -1786,13 +1764,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                         </a>
                                       )}
                                       {permit.invoiceUrl && !isPermitPaymentConfirmed(permit) && <Badge className={permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-700'}>{permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'Queued · Finance Manager action' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'Approved for Cashier' : 'Waiting for Finance Manager'}</Badge>}
-                                      {permit.invoiceUrl && isPermitPaymentConfirmed(permit) && <Badge className="bg-green-100 text-green-700">✓ Payment confirmed · Upload permit</Badge>}
+                                      {permit.invoiceUrl && isPermitPaymentConfirmed(permit) && <Badge className="bg-green-100 text-green-700">✓ Payment confirmed · Permit upload optional</Badge>}
                                       {permit.permitAvailable === false && isPermitPaymentConfirmed(permit) && !permit.permitUrl && (
                                         <Input
                                           type="file"
                                           accept="application/pdf,.pdf"
                                           className="max-w-xs"
-                                          aria-label={`Upload paid ${permit.name} permit PDF`}
+                                          aria-label={`Optional upload of paid ${permit.name} permit PDF`}
                                           onChange={(event) => {
                                             const issuedPermit = event.currentTarget.files?.[0];
                                             if (issuedPermit) handleRequiredPermitUpload(file, permit.id, issuedPermit);
@@ -1802,7 +1780,6 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                       )}
                                     </div>
                                   ))}
-                                  {file.permitsDoneAt && <Badge className="bg-green-100 text-green-700">✓ PERMITS DONE</Badge>}
                                 </div>
                               )}
                               {user?.role === 'operation_clerk' && (!!file.requiredPermits?.length || !!file.permitDocumentUrl) && (
@@ -1819,8 +1796,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           </a>
                                         ) : permit.permitUrl ? (
                                           <Badge className="bg-amber-100 text-amber-800">Uploaded; awaiting Permits Clerk approval</Badge>
+                                        ) : isPermitPaymentConfirmed(permit) ? (
+                                          <Badge className="bg-green-100 text-green-800">Payment confirmed · upload optional</Badge>
                                         ) : (
-                                          <Badge className="bg-amber-100 text-amber-800">Waiting for permit upload</Badge>
+                                          <Badge className="bg-amber-100 text-amber-800">Waiting for permit upload or payment</Badge>
                                         )}
                                       </div>
                                     );
@@ -1833,7 +1812,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                 </div>
                               )}
                               {(user?.role === 'finance_manager' || user?.role === 'cashier') && <div className="w-full basis-full"><PermitPaymentPanel file={file} /></div>}
-                              {file.cargoVerificationDocumentUrl && (
+                              {user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id && file.cargoVerificationDocumentUrl && (
                                 <a href={file.cargoVerificationDocumentUrl} download={`Cargo-Verification-${file.fileNumber}.pdf`} className="text-sm text-blue-700 underline">
                                   Download Verification Form
                                 </a>
@@ -1860,35 +1839,30 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                   )}
 
                                   {/* Upload Permit Document (after payment) */}
-                                  {file.status === 'PERMIT_PAYMENTS_DONE' && !file.permitDocumentUrl && (
+                                  {(file.status === 'PERMIT_PAYMENTS_DONE' || file.permitPaymentFlow?.status === 'PAID' || !!file.permitPaymentsDoneAt || !!file.permitsDoneAt) && !file.permitDocumentUrl && (
                                     <Button
                                       size="sm"
                                       onClick={() => { setSelectedFile(file); setPermitDocumentDialogOpen(true); }}
                                       className="bg-blue-600 hover:bg-blue-700 text-white"
                                     >
                                       <Upload className="w-4 h-4 mr-1" />
-                                      Upload Permit Document
+                                      Upload Permit Document (Optional)
                                     </Button>
                                   )}
 
-                                  {/* Permits Done Button (after document uploaded) */}
-                                  {file.status === 'PERMIT_PAYMENTS_DONE' && file.permitDocumentUrl && !file.permitsDoneAt && (
-                                    <Button
-                                      size="sm"
-                                      onClick={() => { setSelectedFile(file); setPermitsDoneDialogOpen(true); }}
-                                      className="bg-green-600 hover:bg-green-700 text-white"
-                                    >
-                                      <FileCheck className="w-4 h-4 mr-1" />
-                                      Permits Done
-                                    </Button>
-                                  )}
                                 </>
+                              )}
+
+                              {user?.role === 'permits_clerk' && hasPermitWorkflow(file) && !permitsAlreadyCompleted(file) && (
+                                <Button size="sm" disabled={!permitsReadyToProceed(file)} onClick={() => { setSelectedFile(file); setPermitsDoneDialogOpen(true); }} className={permitsReadyToProceed(file) ? 'bg-green-600 text-white hover:bg-green-700' : 'bg-slate-200 text-slate-500'} title={permitsReadyToProceed(file) ? 'Payments confirmed. Proceed to Operations; paid permit uploads are optional.' : 'Confirm each permit payment, or upload and approve available permits first'}>
+                                  <FileCheck className="mr-1 h-4 w-4" />Proceed
+                                </Button>
                               )}
 
                               {/* PERMITS DONE Button - Visible to all for status tracking */}
                               {file.permitsDoneAt && (
                                 <Badge variant="secondary" className="bg-green-100 text-green-700 text-xs">
-                                  ✓ Permits Done
+                                  ✓ Permits Complete
                                 </Badge>
                               )}
 
@@ -2213,7 +2187,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
               <Upload className="w-6 h-6 text-blue-600 flex-shrink-0" />
               <div>
                 <p className="text-sm text-blue-700">
-                  Upload the permit invoice. After payment is confirmed, you can upload the permit documents.
+                  Upload the permit invoice. After payment is confirmed, the Permits Clerk can select Proceed. Permit documents can be uploaded later.
                 </p>
               </div>
             </div>
@@ -2280,13 +2254,13 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
               <CheckCircle className="w-6 h-6 text-green-600 flex-shrink-0" />
               <div>
                 <p className="text-sm text-green-700">
-                  Payment confirmed! Upload the permit document to proceed.
+                  Payment confirmed. You may upload the permit document now or after selecting Proceed.
                 </p>
               </div>
             </div>
 
             <div className="space-y-2">
-              <Label>Permit Document *</Label>
+              <Label>Permit Document (optional)</Label>
               <div className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-blue-400 transition-colors cursor-pointer">
                 <input
                   type="file"
@@ -2337,9 +2311,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       <Dialog open={permitsDoneDialogOpen} onOpenChange={setPermitsDoneDialogOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Mark Permits as Done</DialogTitle>
+            <DialogTitle>Proceed to Operations</DialogTitle>
             <DialogDescription>
-              {selectedFile && `Confirm that all permits for file ${selectedFile.fileNumber} have been completed`}
+              {selectedFile && `Confirm all permits for file ${selectedFile.fileNumber} are complete and release the file to Operations`}
             </DialogDescription>
           </DialogHeader>
 
@@ -2349,7 +2323,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
               <div>
                 <p className="font-medium text-green-900">Permits Completion</p>
                 <p className="text-sm text-green-700 mt-1">
-                  By marking permits as done, you confirm that all required permits have been obtained and processed for this shipment.
+                  By selecting Proceed, you confirm that each required permit payment is complete or that an available permit has been approved. Paid permit documents can be uploaded later.
                 </p>
               </div>
             </div>
@@ -2385,7 +2359,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
             </Button>
             <Button onClick={handlePermitsDone} className="bg-green-600 hover:bg-green-700 text-white">
               <FileCheck className="w-4 h-4 mr-2" />
-              Confirm Permits Done
+              Proceed
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -2793,14 +2767,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       <Dialog open={swissportChargesDialogOpen} onOpenChange={setSwissportChargesDialogOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>Upload Swissport Charges</DialogTitle>
+            <DialogTitle>Request Swissport Charges Payment</DialogTitle>
             <DialogDescription>
-              {selectedFile && `Upload Swissport charges for file ${selectedFile.fileNumber}`}
+              {selectedFile && `Enter the Swissport amount for file ${selectedFile.fileNumber}. The contact person will select who pays before the approval and payment steps.`}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-4">
-            <div className="space-y-2"><Label>Swissport Charges amount (TZS) *</Label><Input type="number" min="0" value={swissportChargesAmount} onChange={(event) => setSwissportChargesAmount(event.target.value)} placeholder="Enter charge amount" /></div>
+            <div className="space-y-2"><Label>Swissport Charges amount (TZS) *</Label><Input type="number" min="0" value={swissportChargesAmount} onChange={(event) => setSwissportChargesAmount(event.target.value)} placeholder="Enter charge amount" disabled={!!selectedFile && isSwissportChargesPaid(selectedFile)} /></div>
             <div className="space-y-2">
               <Label>Optional attachment (photo or document)</Label>
               <div className="border-2 border-dashed border-gray-200 rounded-lg p-6 text-center hover:border-blue-400 transition-colors cursor-pointer">
@@ -2834,16 +2808,16 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
 
           <DialogFooter>
             <Button variant="outline" onClick={() => { setSwissportChargesDialogOpen(false); setSwissportChargesFile(null); setSwissportChargesAmount(''); }}>Cancel</Button>
-            <Button onClick={handleUploadSwissportCharges} disabled={!swissportChargesAmount}>
+            <Button onClick={handleUploadSwissportCharges} disabled={!swissportChargesAmount || (!!selectedFile && isSwissportChargesPaid(selectedFile) && !swissportChargesFile)}>
               <Upload className="w-4 h-4 mr-2" />
-              Upload Swissport Charges
+              {selectedFile && isSwissportChargesPaid(selectedFile) ? 'Save Optional Attachment' : 'Submit Payment Request'}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       {/* Cargo Verification Form Dialog */}
-      <Dialog open={verificationFormDialogOpen} onOpenChange={setVerificationFormDialogOpen}>
+      <Dialog open={verificationFormDialogOpen && user?.role === 'operation_clerk'} onOpenChange={setVerificationFormDialogOpen}>
         <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">

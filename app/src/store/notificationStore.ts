@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { Notification, ShipmentFile, FileStatus } from '@/types';
-import { mockNotifications, mockUsers } from '@/data/mockData';
+import { mockNotifications } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { toast } from 'sonner';
 
 interface NotificationState {
@@ -19,7 +20,7 @@ interface NotificationState {
 
 // Get all active users by role
 const getUsersByRole = (role: string) => {
-  return mockUsers.filter(u => u.role === role && u.isActive);
+  return getManagedUsersSnapshot().filter(u => u.role === role && u.isActive);
 };
 
 let notificationAudioContext: AudioContext | null = null;
@@ -142,7 +143,7 @@ const notify = () => {
 
 const addNotification: NotificationState['addNotification'] = (notification) => {
       // Documentation officers do not receive file notifications
-      const targetUser = mockUsers.find(u => u.id === notification.userId);
+      const targetUser = getManagedUsersSnapshot().find(u => u.id === notification.userId);
       if (targetUser?.role === 'documentation_officer') return;
 
       const newNotification: Notification = {
@@ -270,7 +271,7 @@ export const useNotificationStore = (): NotificationState => {
 
       // Only notify the file creator (skip if documentation officer)
       if (file.createdBy) {
-        const creator = mockUsers.find(u => u.id === file.createdBy);
+        const creator = getManagedUsersSnapshot().find(u => u.id === file.createdBy);
         if (creator && creator.role !== 'documentation_officer') {
           const creatorNotification = {
             id: Math.random().toString(36).substr(2, 9),
@@ -307,7 +308,7 @@ export const useNotificationStore = (): NotificationState => {
       });
 
       // Notify shipping line clerks for SEA shipments
-      if (file.transportMode === 'SEA' && (file.shipmentType === 'IMPORT' || file.shipmentType === 'EXPORT')) {
+      if (file.transportMode === 'SEA' && ['IMPORT', 'EXPORT', 'RE-EXPORT', 'POST ENTRY'].includes(file.shipmentType)) {
         const shippingLineClerks = getUsersByRole('shipping_line_clerk');
         shippingLineClerks.forEach(clerk => {
           const clerkNotification = {
@@ -339,7 +340,7 @@ export const useNotificationStore = (): NotificationState => {
       // Helper to add notification and show toast
       const addNotificationWithToast = (notif: Omit<Notification, 'id' | 'createdAt' | 'isRead'>) => {
         // Documentation officers do not receive file notifications
-        const targetUser = mockUsers.find(u => u.id === notif.userId);
+        const targetUser = getManagedUsersSnapshot().find(u => u.id === notif.userId);
         if (targetUser?.role === 'documentation_officer') return;
 
         const fullNotif = {
@@ -354,7 +355,7 @@ export const useNotificationStore = (): NotificationState => {
 
       // Helper to notify shipping line clerks for SEA shipments
       const notifyShippingLineClerks = (title: string, message: string, type: 'info' | 'success' | 'warning' | 'error' = 'info') => {
-        if (file.transportMode === 'SEA' && (file.shipmentType === 'IMPORT' || file.shipmentType === 'EXPORT')) {
+        if (file.transportMode === 'SEA' && ['IMPORT', 'EXPORT', 'RE-EXPORT', 'POST ENTRY'].includes(file.shipmentType)) {
           getUsersByRole('shipping_line_clerk').forEach(clerk => {
             addNotificationWithToast({
               userId: clerk.id,
@@ -455,7 +456,7 @@ export const useNotificationStore = (): NotificationState => {
           getUsersByRole('operations_manager').forEach(manager => {
             addNotificationWithToast({
               userId: manager.id,
-              title: '✅ Declaration Complete',
+              title: '✅ Declaration Completed',
               message: `File ${file.fileNumber} declaration is complete. Ready for operations assignment`,
               type: 'success',
               fileId: file.id,
@@ -475,7 +476,7 @@ export const useNotificationStore = (): NotificationState => {
           }
           // Notify shipping line clerks for SEA shipments
           notifyShippingLineClerks(
-            '✅ Declaration Complete',
+            '✅ Declaration Completed',
             `SEA file ${file.fileNumber} declaration is complete`,
             'success'
           );
@@ -815,7 +816,7 @@ useNotificationStore.getState = () => {
 
       // Only notify the file creator (skip if documentation officer)
       if (file.createdBy) {
-        const creator = mockUsers.find(u => u.id === file.createdBy);
+        const creator = getManagedUsersSnapshot().find(u => u.id === file.createdBy);
         if (creator && creator.role !== 'documentation_officer') {
           const creatorNotification = {
             id: Math.random().toString(36).substr(2, 9),
