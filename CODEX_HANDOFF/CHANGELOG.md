@@ -1,5 +1,10 @@
 # Project change log
 
+## 2026-11-29 · Delivery Order payment status cleanup
+
+- Removed the Delivery Order payment pending-confirmation status from the file status list once the payment is fully confirmed and `DELIVERY ORDER PAYMENT PAID` is active.
+- TypeScript and Vite production build passed. Existing bundle-size and mixed-import warnings remain.
+
 ## 2026-11-29 · Request tracker and Shipping Line expiry controls
 
 - Added the “My Request Tracker” for each user's petty-cash requests, with current approver stage, persisted approval comments, and a discussion thread in the request detail dialog. Per-file cash requests are locked to the selected shipment; the general Request Cash form can remain unlinked or choose a shipment.

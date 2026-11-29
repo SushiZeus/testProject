@@ -217,7 +217,9 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     if (file.releaseOrderUrl && !file.deliveryOrderDocumentUrl) addStatus('WAITING_FOR_DELIVERY_ORDER');
     if (file.doPaymentRequestInvoiceUrl && file.doPaymentRequestStatus === 'PENDING') addStatus('WAITING_FOR_DO_PAYMENT');
     addChargePaymentStatus('DELIVERY ORDER CHARGES', file.deliveryOrderChargesPayment?.status);
-    addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
+    if (!file.doPaymentRequestPaidAt && !file.deliveryOrderApplicationPayment?.operationsPaymentConfirmedAt) {
+      addChargePaymentStatus('DELIVERY ORDER PAYMENT', file.deliveryOrderApplicationPayment?.status);
+    }
   }
 
   if (file.transportMode === 'AIR' && !isSwissportChargesPaid(file)) addChargePaymentStatus('SWISSPORT CHARGES', file.swissportChargesPayment?.status);
