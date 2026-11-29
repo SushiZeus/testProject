@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { LeaveRequest, LeaveStatus, LeaveType } from '@/types';
 import { getUserById } from '@/data/mockData';
+import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 
 interface LeaveState {
   requests: LeaveRequest[];
@@ -15,8 +16,9 @@ interface LeaveState {
   updateStatus: (
     requestId: string,
     newStatus: LeaveStatus,
-    hrManagerId: string,
-    hrComment?: string
+    reviewerId: string,
+    reviewerComment?: string,
+    reviewerRole?: 'operations_manager' | 'hr_manager'
   ) => void;
   cancelRequest: (requestId: string) => void;
   getRequestById: (id: string) => LeaveRequest | undefined;
@@ -99,15 +101,22 @@ const loadState = () => {
     const savedState = localStorage.getItem('leaveStore');
     if (savedState) {
       const parsed = JSON.parse(savedState);
+      const activeOperationsManagers = getManagedUsersSnapshot().filter((candidate) => candidate.isActive && candidate.role === 'operations_manager');
       return {
-        requests: parsed.requests.map((r: any) => ({
-          ...r,
-          startDate: new Date(r.startDate),
-          endDate: new Date(r.endDate),
-          reviewedAt: r.reviewedAt ? new Date(r.reviewedAt) : undefined,
-          createdAt: new Date(r.createdAt),
-          updatedAt: new Date(r.updatedAt),
-        })),
+        requests: parsed.requests.map((r: any) => {
+          const operationsManager = activeOperationsManagers.find((candidate) => candidate.id !== r.userId);
+          const migrateToOperationsReview = r.status === 'PENDING' && operationsManager;
+          return {
+            ...r,
+            ...(migrateToOperationsReview ? { status: 'PENDING_OPERATIONS_APPROVAL', operationsManagerId: operationsManager.id } : {}),
+            startDate: new Date(r.startDate),
+            endDate: new Date(r.endDate),
+            reviewedAt: r.reviewedAt ? new Date(r.reviewedAt) : undefined,
+            operationsReviewedAt: r.operationsReviewedAt ? new Date(r.operationsReviewedAt) : undefined,
+            createdAt: new Date(r.createdAt),
+            updatedAt: new Date(r.updatedAt),
+          };
+        }),
       };
     }
   } catch (error) {
@@ -172,11 +181,16 @@ export const useLeaveStore = (): LeaveState => {
     },
 
     createRequest: (data) => {
+      const operationsManager = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'operations_manager' && candidate.id !== data.userId);
+      if (!operationsManager) {
+        throw new Error('No active Operations Manager is available to review leave requests');
+      }
       const newRequest: LeaveRequest = {
         id: Math.random().toString(36).substr(2, 9),
         requestNumber: generateRequestNumber(),
         ...data,
-        status: 'PENDING',
+        status: 'PENDING_OPERATIONS_APPROVAL',
+        operationsManagerId: operationsManager.id,
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -190,7 +204,7 @@ export const useLeaveStore = (): LeaveState => {
       return newRequest;
     },
 
-    updateStatus: (requestId, newStatus, hrManagerId, hrComment) => {
+    updateStatus: (requestId, newStatus, reviewerId, reviewerComment, reviewerRole = 'hr_manager') => {
       state = {
         ...state,
         requests: state.requests.map((r: LeaveRequest) =>
@@ -198,9 +212,15 @@ export const useLeaveStore = (): LeaveState => {
             ? {
                 ...r,
                 status: newStatus,
-                hrManagerId,
-                hrComment,
-                reviewedAt: new Date(),
+                ...(reviewerRole === 'operations_manager' ? {
+                  operationsManagerId: reviewerId,
+                  operationsManagerComment: reviewerComment,
+                  operationsReviewedAt: new Date(),
+                } : {
+                  hrManagerId: reviewerId,
+                  hrComment: reviewerComment,
+                  reviewedAt: new Date(),
+                }),
                 updatedAt: new Date(),
               }
             : r
@@ -213,7 +233,7 @@ export const useLeaveStore = (): LeaveState => {
       state = {
         ...state,
         requests: state.requests.map((r: LeaveRequest) =>
-          r.id === requestId && r.status === 'PENDING'
+          r.id === requestId && (r.status === 'PENDING' || r.status === 'PENDING_OPERATIONS_APPROVAL')
             ? { ...r, status: 'CANCELLED', updatedAt: new Date() }
             : r
         ),
@@ -228,6 +248,7 @@ export const useLeaveStore = (): LeaveState => {
           ...request,
           user: getUserById(request.userId),
           hrManager: request.hrManagerId ? getUserById(request.hrManagerId) : undefined,
+          operationsManager: request.operationsManagerId ? getUserById(request.operationsManagerId) : undefined,
         };
       }
       return undefined;
@@ -240,6 +261,7 @@ export const useLeaveStore = (): LeaveState => {
           ...r,
           user: getUserById(r.userId),
           hrManager: r.hrManagerId ? getUserById(r.hrManagerId) : undefined,
+          operationsManager: r.operationsManagerId ? getUserById(r.operationsManagerId) : undefined,
         }))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     },
@@ -250,17 +272,19 @@ export const useLeaveStore = (): LeaveState => {
           ...r,
           user: getUserById(r.userId),
           hrManager: r.hrManagerId ? getUserById(r.hrManagerId) : undefined,
+          operationsManager: r.operationsManagerId ? getUserById(r.operationsManagerId) : undefined,
         }))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     },
 
     getPendingRequests: () => {
       return state.requests
-        .filter((r: LeaveRequest) => r.status === 'PENDING')
+        .filter((r: LeaveRequest) => r.status === 'PENDING' || r.status === 'PENDING_OPERATIONS_APPROVAL')
         .map((r: LeaveRequest) => ({
           ...r,
           user: getUserById(r.userId),
           hrManager: r.hrManagerId ? getUserById(r.hrManagerId) : undefined,
+          operationsManager: r.operationsManagerId ? getUserById(r.operationsManagerId) : undefined,
         }))
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     },

@@ -161,6 +161,10 @@ function canAccessRoute(route: AppRoute, role: UserRole, user?: User): boolean {
     return role === 'hr_manager' || role === 'administrator';
   }
 
+  if (route === 'leave-management') {
+    return role === 'hr_manager' || role === 'administrator' || role === 'operations_manager';
+  }
+
   const hrOnlyRoute =
     route.startsWith('leave-management') ||
     route.startsWith('recruitment') ||

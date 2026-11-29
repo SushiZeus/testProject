@@ -866,6 +866,7 @@ export type LeaveType =
 
 // Leave Status
 export type LeaveStatus = 
+  | 'PENDING_OPERATIONS_APPROVAL'
   | 'PENDING'
   | 'APPROVED'
   | 'REJECTED'
@@ -889,6 +890,12 @@ export interface LeaveRequest {
   hrManager?: User;
   hrComment?: string;
   reviewedAt?: Date;
+
+  // Operations Manager first review
+  operationsManagerId?: string;
+  operationsManager?: User;
+  operationsManagerComment?: string;
+  operationsReviewedAt?: Date;
   
   createdAt: Date;
   updatedAt: Date;

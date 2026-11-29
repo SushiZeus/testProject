@@ -60,17 +60,19 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
   const myPettyCashRequests = getRequestsByRequester(user.id);
   const activeRequest = selectedRequest ? myPettyCashRequests.find((request) => request.id === selectedRequest.id) || selectedRequest : null;
 
-  const approvalReached = (status: PettyCashStatus) => {
+  const approvalReached = (request: PettyCashRequest) => {
+    const status = request.status;
+    const isOperationsCashRequest = ['operation_clerk', 'permits_clerk', 'shipping_line_clerk'].includes(request.requester?.role || '');
     const stages: Partial<Record<PettyCashStatus, string>> = {
-      PENDING_HR_APPROVAL: 'HR Manager', PENDING_MANAGER_APPROVAL: 'Line Manager',
+      PENDING_HR_APPROVAL: 'HR Manager', PENDING_MANAGER_APPROVAL: isOperationsCashRequest ? 'Operations Manager' : 'Line Manager',
       PENDING_DECLARATION_MANAGER_APPROVAL: 'Declaration Manager', PENDING_COO_APPROVAL: 'COO',
       PENDING_FINANCE: 'Finance Manager', PENDING_PAYMENT: 'Finance Manager', ON_QUEUE: 'Finance Manager',
       REJECTED_BY_HR: 'HR Manager (returned)',
-      REJECTED_BY_MANAGER: 'Line Manager (returned)', REJECTED_BY_DECLARATION_MANAGER: 'Declaration Manager (returned)',
+      REJECTED_BY_MANAGER: `${isOperationsCashRequest ? 'Operations Manager' : 'Line Manager'} (returned)`, REJECTED_BY_DECLARATION_MANAGER: 'Declaration Manager (returned)',
       REJECTED_BY_COO: 'COO (returned)', REJECTED_BACK_TO_CLERK: 'Approver (returned)',
     };
     if (status === 'PAID') return 'Completed';
-    if (status === 'APPROVED_BY_COO' || status === 'COO_DIRECT_TO_FINANCE') return 'Approved for payment';
+    if (status === 'APPROVED_BY_COO' || status === 'COO_DIRECT_TO_FINANCE') return 'Finance Manager';
     return `Approval is with ${stages[status] || status.replace(/_/g, ' ').toLowerCase()}`;
   };
 
@@ -345,7 +347,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                           {request.status.replace(/_/g, ' ')}
                         </Badge>
                       </td>
-                      <td className="py-4 px-4 text-sm text-slate-700">{approvalReached(request.status)}</td>
+                      <td className="py-4 px-4 text-sm text-slate-700">{approvalReached(request)}</td>
                       <td className="py-4 px-4">
                         <p className="text-sm">{new Date(request.createdAt).toLocaleDateString('en-GB')}</p>
                       </td>
@@ -420,7 +422,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
               </div>
 
               <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
-                {approvalReached(activeRequest.status)}
+                {approvalReached(activeRequest)}
               </div>
               <section className="space-y-3 rounded-lg border p-4">
                 <div className="flex items-center gap-2 font-semibold"><MessageSquare className="h-4 w-4" />Request discussion and approval comments</div>

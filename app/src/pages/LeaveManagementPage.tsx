@@ -50,9 +50,11 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
 
   // HR Manager has special view, all other users can request leave
   const isHRManager = user?.role === 'hr_manager';
+  const isOperationsManager = user?.role === 'operations_manager';
+  const canReviewLeave = isHRManager || isOperationsManager;
   const canRequestLeave = user && user.role !== 'hr_manager'; // All users except HR can request leave
   
-  const [activeTab, setActiveTab] = useState(isHRManager ? 'pending' : 'my-requests');
+  const [activeTab, setActiveTab] = useState(canReviewLeave ? 'pending' : 'my-requests');
   const [requestDialogOpen, setRequestDialogOpen] = useState(false);
   const [reviewDialogOpen, setReviewDialogOpen] = useState(false);
   const [selectedRequest, setSelectedRequest] = useState<LeaveRequest | null>(null);
@@ -68,6 +70,9 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
   const myRequests = user ? getRequestsByUser(user.id) : [];
   const allRequests = getAllRequests();
   const pendingRequests = getPendingRequests();
+  const actionablePendingRequests = pendingRequests.filter((request) => isOperationsManager
+    ? request.status === 'PENDING_OPERATIONS_APPROVAL' && request.operationsManagerId === user?.id
+    : isHRManager ? request.status === 'PENDING' : false);
   const leaveBalance = user ? getUserLeaveBalance(user.id) : { annualLeaveBalance: 0, sickLeaveBalance: 0, totalLeaveTaken: 0 };
 
   // Calculate number of days when dates change
@@ -116,23 +121,28 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
       return;
     }
 
-    const newRequest = createRequest({
-      userId: user.id,
-      leaveType: requestForm.leaveType,
-      startDate: start,
-      endDate: end,
-      numberOfDays,
-      description: requestForm.description,
-    });
+    let newRequest: LeaveRequest;
+    try {
+      newRequest = createRequest({
+        userId: user.id,
+        leaveType: requestForm.leaveType,
+        startDate: start,
+        endDate: end,
+        numberOfDays,
+        description: requestForm.description,
+      });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Unable to submit leave request');
+      return;
+    }
 
-    // Notify HR Manager
-    getManagedUsersSnapshot().filter((candidate) => candidate.role === 'hr_manager' && candidate.isActive).forEach((candidate) => addNotification({
-      userId: candidate.id,
-      title: 'New Leave Request',
-      message: `${user.name} has requested ${numberOfDays} days of ${requestForm.leaveType.toLowerCase()} leave`,
-      type: 'info',
-      link: '/leave-management',
-    }));
+    if (newRequest.status === 'PENDING_OPERATIONS_APPROVAL' && newRequest.operationsManagerId) {
+      addNotification({ userId: newRequest.operationsManagerId, title: 'Leave Request Needs Operations Review', message: `${user.name} has requested ${numberOfDays} days of ${requestForm.leaveType.toLowerCase()} leave. Review it before HR approval.`, type: 'info', link: '/leave-management' });
+    } else {
+      getManagedUsersSnapshot().filter((candidate) => candidate.role === 'hr_manager' && candidate.isActive).forEach((candidate) => addNotification({
+        userId: candidate.id, title: 'New Leave Request', message: `${user.name} has requested ${numberOfDays} days of ${requestForm.leaveType.toLowerCase()} leave`, type: 'info', link: '/leave-management',
+      }));
+    }
 
     toast.success(`Leave request ${newRequest.requestNumber} submitted successfully`);
     setRequestDialogOpen(false);
@@ -147,18 +157,18 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
   const handleApprove = () => {
     if (!selectedRequest || !user) return;
 
-    updateStatus(selectedRequest.id, 'APPROVED', user.id, reviewComment);
-
-    // Notify the requester
-    addNotification({
-      userId: selectedRequest.userId,
-      title: 'Leave Request Approved',
-      message: `Your ${selectedRequest.leaveType.toLowerCase()} leave request (${selectedRequest.requestNumber}) has been approved`,
-      type: 'success',
-      link: '/leave-management',
-    });
-
-    toast.success('Leave request approved');
+    if (user.role === 'operations_manager' && selectedRequest.status === 'PENDING_OPERATIONS_APPROVAL' && selectedRequest.operationsManagerId === user.id) {
+      updateStatus(selectedRequest.id, 'PENDING', user.id, reviewComment, 'operations_manager');
+      getManagedUsersSnapshot().filter((candidate) => candidate.role === 'hr_manager' && candidate.isActive).forEach((candidate) => addNotification({ userId: candidate.id, title: 'Leave Request Needs HR Approval', message: `${selectedRequest.requestNumber} passed Operations Manager review and is waiting for your final decision.`, type: 'info', link: '/leave-management' }));
+      toast.success('Leave request approved by Operations Manager and sent to HR');
+    } else if (user.role === 'hr_manager' && selectedRequest.status === 'PENDING') {
+      updateStatus(selectedRequest.id, 'APPROVED', user.id, reviewComment, 'hr_manager');
+      addNotification({ userId: selectedRequest.userId, title: 'Leave Request Approved', message: `Your ${selectedRequest.leaveType.toLowerCase()} leave request (${selectedRequest.requestNumber}) has been approved`, type: 'success', link: '/leave-management' });
+      toast.success('Leave request approved');
+    } else {
+      toast.error('This leave request is not awaiting your approval');
+      return;
+    }
     setReviewDialogOpen(false);
     setSelectedRequest(null);
     setReviewComment('');
@@ -172,7 +182,10 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
       return;
     }
 
-    updateStatus(selectedRequest.id, 'REJECTED', user.id, reviewComment);
+    const operationsStage = user.role === 'operations_manager' && selectedRequest.status === 'PENDING_OPERATIONS_APPROVAL' && selectedRequest.operationsManagerId === user.id;
+    const hrStage = user.role === 'hr_manager' && selectedRequest.status === 'PENDING';
+    if (!operationsStage && !hrStage) return toast.error('This leave request is not awaiting your decision');
+    updateStatus(selectedRequest.id, 'REJECTED', user.id, reviewComment, operationsStage ? 'operations_manager' : 'hr_manager');
 
     // Notify the requester
     addNotification({
@@ -202,6 +215,7 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
   const getStatusColor = (status: string) => {
     switch (status) {
       case 'PENDING':
+      case 'PENDING_OPERATIONS_APPROVAL':
         return 'bg-yellow-100 text-yellow-700';
       case 'APPROVED':
         return 'bg-green-100 text-green-700';
@@ -243,7 +257,7 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Leave Management</h1>
           <p className="text-gray-500 mt-1">
-            {isHRManager ? 'Manage employee leave requests' : 'Request and track your leave'}
+            {isHRManager ? 'Manage employee leave requests' : isOperationsManager ? 'Review leave requests before HR approval' : 'Request and track your leave'}
           </p>
         </div>
         {canRequestLeave && (
@@ -303,12 +317,8 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           {canRequestLeave && <TabsTrigger value="my-requests">My Requests</TabsTrigger>}
-          {isHRManager && (
-            <>
-              <TabsTrigger value="pending">Pending ({pendingRequests.length})</TabsTrigger>
-              <TabsTrigger value="all">All Requests</TabsTrigger>
-            </>
-          )}
+          {canReviewLeave && <TabsTrigger value="pending">Pending ({actionablePendingRequests.length})</TabsTrigger>}
+          {isHRManager && <TabsTrigger value="all">All Requests</TabsTrigger>}
         </TabsList>
 
         {/* My Requests Tab */}
@@ -376,7 +386,7 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
                                 >
                                   View
                                 </Button>
-                                {request.status === 'PENDING' && (
+                                {(request.status === 'PENDING' || request.status === 'PENDING_OPERATIONS_APPROVAL') && (
                                   <Button
                                     variant="ghost"
                                     size="sm"
@@ -399,8 +409,8 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
           </TabsContent>
         )}
 
-        {/* Pending Requests Tab - HR Only */}
-        {isHRManager && (
+        {/* Pending Requests Tab - assigned Operations Manager or HR reviewer */}
+        {canReviewLeave && (
           <TabsContent value="pending" className="mt-6">
             <Card>
               <CardHeader>
@@ -421,7 +431,7 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
                       </tr>
                     </thead>
                     <tbody>
-                      {pendingRequests.length === 0 ? (
+                      {actionablePendingRequests.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="py-8 text-center text-gray-500">
                             <CheckCircle className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -429,7 +439,7 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
                           </td>
                         </tr>
                       ) : (
-                        pendingRequests.map((request) => (
+                        actionablePendingRequests.map((request) => (
                           <tr key={request.id} className="border-b hover:bg-gray-50">
                             <td className="py-4 px-4">
                               <p className="font-mono text-sm">{request.requestNumber}</p>
@@ -714,9 +724,17 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
                 </div>
               )}
 
-              {isHRManager && selectedRequest.status === 'PENDING' && (
+              {selectedRequest.operationsManagerComment && (
+                <div className="p-3 bg-indigo-50 rounded-lg border border-indigo-200">
+                  <Label className="text-indigo-700">Operations Manager Review</Label>
+                  <p className="text-sm text-indigo-700 mt-1">{selectedRequest.operationsManagerComment}</p>
+                  {selectedRequest.operationsReviewedAt && <p className="text-xs text-indigo-500 mt-1">Reviewed on {new Date(selectedRequest.operationsReviewedAt).toLocaleString()}</p>}
+                </div>
+              )}
+
+              {((isOperationsManager && selectedRequest.status === 'PENDING_OPERATIONS_APPROVAL' && selectedRequest.operationsManagerId === user?.id) || (isHRManager && selectedRequest.status === 'PENDING')) && (
                 <div className="space-y-2">
-                  <Label>Comment (Optional)</Label>
+                  <Label>{isOperationsManager ? 'Operations Manager comment (optional)' : 'HR comment (optional)'}</Label>
                   <Textarea
                     placeholder="Add a comment..."
                     value={reviewComment}
@@ -729,7 +747,7 @@ export function LeaveManagementPage({ navigate }: LeaveManagementPageProps = {})
           )}
 
           <DialogFooter>
-            {isHRManager && selectedRequest?.status === 'PENDING' ? (
+            {((isOperationsManager && selectedRequest?.status === 'PENDING_OPERATIONS_APPROVAL' && selectedRequest.operationsManagerId === user?.id) || (isHRManager && selectedRequest?.status === 'PENDING')) ? (
               <>
                 <Button variant="outline" onClick={() => setReviewDialogOpen(false)}>
                   Close

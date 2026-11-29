@@ -250,6 +250,14 @@
 - Verified TypeScript check, Vite production build, and all 3 existing storage tests.
 - Published and opened the private Netlify production deployment: `6af739706b7ca5d404811436`.
 
+## 2026-11-30 · Cash and leave approval routes
+
+- Routed petty cash requests from Operations Clerks, Permits Clerks, and Shipping Line Clerks through Operations Manager → COO → Finance Manager; Finance Manager remains the final approval before the existing payment execution step.
+- Updated request tracker messages to show the Operations Manager and Finance Manager stages accurately, and ensured resubmitted requests return to the assigned Operations Manager.
+- Routed leave requests through Operations Manager → HR, with HR as final approver. Added reviewer-specific queues, notifications, comments, and approval actions; older pending leave requests migrate into the Operations Manager stage when an active manager is available.
+- Exposed Leave Management to the Operations Manager role while keeping HR history and other HR modules restricted.
+- TypeScript and Vite production build passed. Local-only update, no Netlify deployment.
+
 ## Earlier project history
 
 See the repository's Git commit history for prior code changes. This file records concise handoff summaries; it does not replace Git diffs or commits.

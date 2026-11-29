@@ -2,6 +2,9 @@ import type { User, PettyCashStatus } from '@/types';
 import { getUserCategory } from '@/utils/userCategory';
 
 export function getLineManager(requester: User, users: User[]): User | undefined {
+  if (['operation_clerk', 'permits_clerk', 'shipping_line_clerk'].includes(requester.role)) {
+    return users.find((candidate) => candidate.isActive && candidate.role === 'operations_manager');
+  }
   return users.find((candidate) => candidate.isActive && candidate.id !== requester.id &&
     getUserCategory(candidate) === 'manager' && candidate.department === requester.department);
 }

@@ -52,16 +52,18 @@ import { recordTreasuryEntry } from '@/store/treasuryStore';
 import type { FundingSource } from '@/types';
 
 const requiresOperationsAndCooApproval = (request: PettyCashRequest) =>
-  request.requester?.role === 'permits_clerk' || request.requester?.role === 'shipping_line_clerk';
+  request.requester?.role === 'operation_clerk' || request.requester?.role === 'permits_clerk' || request.requester?.role === 'shipping_line_clerk';
 
-const requestApprovalProgress = (status: PettyCashStatus) => {
+const requestApprovalProgress = (request: PettyCashRequest) => {
+  const status = request.status;
   if (status === 'PAID') return 'Request approval process completed.';
   if (status.startsWith('REJECTED')) return 'Request returned by an approver.';
   const stage = status === 'PENDING_HR_APPROVAL' ? 'HR Manager'
-    : status === 'PENDING_MANAGER_APPROVAL' ? 'Line Manager'
+    : status === 'PENDING_MANAGER_APPROVAL' ? (requiresOperationsAndCooApproval(request) ? 'Operations Manager' : 'Line Manager')
       : status === 'PENDING_DECLARATION_MANAGER_APPROVAL' ? 'Declaration Manager'
         : status === 'PENDING_COO_APPROVAL' ? 'COO'
           : status === 'PENDING_FINANCE' || status === 'ON_QUEUE' ? 'Finance Manager'
+            : status === 'APPROVED_BY_COO' || status === 'COO_DIRECT_TO_FINANCE' ? 'Finance Manager'
             : status === 'PENDING_PAYMENT' ? 'Cashier' : 'the next approver';
   return `Request approval is currently with ${stage}.`;
 };
@@ -479,7 +481,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
 
     if (requiresOperationsAndCooApproval(selectedRequest)) {
       const canReviewAtThisStage = actionType === 'approve' || actionType === 'reject'
-        ? (getUserCategory(user) === 'manager' && selectedRequest.status === 'PENDING_MANAGER_APPROVAL' && selectedRequest.managerId === user.id) ||
+        ? ((user.role === 'operations_manager' || getUserCategory(user) === 'manager') && selectedRequest.status === 'PENDING_MANAGER_APPROVAL' && selectedRequest.managerId === user.id) ||
           (user.role === 'coo' && selectedRequest.status === 'PENDING_COO_APPROVAL')
         : actionType === 'process'
           ? (user.role === 'finance_manager' && ['APPROVED_BY_COO', 'ON_QUEUE'].includes(selectedRequest.status)) ||
@@ -739,34 +741,43 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       return;
     }
 
-    // Reset status to pending based on original requester's department
+    // Restart the approval chain based on the original requester's role.
     let newStatus: PettyCashStatus = 'PENDING_MANAGER_APPROVAL';
     const resubmitData: any = {};
+    let notifyUserId: string | undefined = selectedRequest.managerId;
     
-    if (user.role === 'documentation_officer') {
+    if (requiresOperationsAndCooApproval(selectedRequest)) {
+      const operationsManager = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'operations_manager');
+      if (!operationsManager) {
+        toast.error('No active Operations Manager is available to review this request');
+        return;
+      }
+      resubmitData.managerId = operationsManager.id;
+      resubmitData.managerComment = `RESUBMITTED: ${resubmitComment}`;
+      notifyUserId = operationsManager.id;
+    } else if (user.role === 'documentation_officer') {
       // Documentation officer requests go to HR first
       newStatus = 'PENDING_HR_APPROVAL';
       resubmitData.hrComment = `RESUBMITTED: ${resubmitComment}`;
+      notifyUserId = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'hr_manager')?.id;
     } else if (user.role === 'declarant') {
       // Declarant requests go to Declaration Manager first
       newStatus = 'PENDING_DECLARATION_MANAGER_APPROVAL';
       resubmitData.declarationManagerComment = `RESUBMITTED: ${resubmitComment}`;
-    } else {
-      // Default to operations manager
+      notifyUserId = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'declaration_manager')?.id;
+    } else if (!notifyUserId) {
+      notifyUserId = getManagedUsersSnapshot().find((candidate) => candidate.isActive && candidate.role === 'operations_manager')?.id;
+      if (!notifyUserId) {
+        toast.error('No active Operations Manager is available to review this request');
+        return;
+      }
+      resubmitData.managerId = notifyUserId;
       resubmitData.managerComment = `RESUBMITTED: ${resubmitComment}`;
     }
 
     updateStatus(selectedRequest.id, newStatus, resubmitData);
 
-    // Notify the appropriate manager
-    let notifyUserId = '5'; // Operations Manager
-    if (user.role === 'documentation_officer') {
-      notifyUserId = '13'; // HR Manager
-    } else if (user.role === 'declarant') {
-      notifyUserId = '2'; // Declaration Manager
-    }
-
-    addNotification({
+    if (notifyUserId) addNotification({
       userId: notifyUserId,
       title: 'Petty Cash Request Resubmitted',
       message: `Request ${selectedRequest.requestNumber} has been resubmitted with changes`,
@@ -1430,7 +1441,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
-                  <p className="text-sm font-medium text-blue-900">{requestApprovalProgress(selectedRequest.status)}</p>
+                  <p className="text-sm font-medium text-blue-900">{requestApprovalProgress(selectedRequest)}</p>
                   <Button size="sm" variant="outline" onClick={() => { setViewDialogOpen(false); navigate('petty-cash/history'); }}>Open My Request Tracker</Button>
                 </div>
 

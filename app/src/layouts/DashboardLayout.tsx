@@ -195,7 +195,7 @@ const navItems: NavItem[] = [
     label: 'Leave Management',
     icon: Users,
     href: 'leave-management',
-    roles: ['hr_manager', 'administrator']
+    roles: ['hr_manager', 'administrator', 'operations_manager']
   },
   {
     label: 'User Management',
