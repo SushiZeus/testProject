@@ -85,24 +85,14 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl: invoi
                 : flow.status === 'REJECTED'
                   ? 'REQUEST REJECTED'
                   : 'PAYER NOT SELECTED';
-  const pendingAction = isPaid || (additionalCharge && !flow.status) ? '' : awaitingOperationsConfirmation ? 'Next action: Assigned Operations Clerk confirms payment and proof'
-    : flow.status === 'PENDING_CONTACT_PERSON'
-    ? 'Next action: Contact Person selects the payer'
-    : flow.status === 'OFFICE_PENDING_OPERATIONS'
-    ? 'Next approver: Operations Manager'
-    : flow.status === 'OFFICE_PENDING_COO'
-      ? 'Next approver: COO'
-      : flow.status === 'OFFICE_PENDING_FINANCE'
-        ? 'Next approver: Finance Manager'
-        : flow.status === 'OFFICE_ON_QUEUE'
-          ? (canCashier ? 'Queued for payments · Finance Manager must release or pay this request' : 'Pending action: Finance Manager payment decision')
-          : flow.status === 'OFFICE_READY_FOR_CASHIER'
-            ? 'Next approver: Cashier'
-            : flow.status === 'CLIENT_PAYMENT_PENDING'
-              ? 'Next action: Contact Person confirms payment with proof'
-              : !flow.payer
-                ? 'Next action: File Contact Person selects who will pay'
-                : '';
+  const pendingAction = isPaid || (additionalCharge && !flow.status) ? '' : awaitingOperationsConfirmation ? 'Payment proof received; awaiting Operations Clerk confirmation.'
+    : flow.status === 'PENDING_CONTACT_PERSON' ? 'Approval is with the Contact Person.'
+    : flow.status === 'OFFICE_PENDING_OPERATIONS' ? 'Approval is with the Operations Manager.'
+    : flow.status === 'OFFICE_PENDING_COO' ? 'Approval is with the COO.'
+    : flow.status === 'OFFICE_PENDING_FINANCE' || flow.status === 'OFFICE_ON_QUEUE' ? 'Approval is with the Finance Manager.'
+    : flow.status === 'OFFICE_READY_FOR_CASHIER' ? 'Payment is with the Cashier.'
+    : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Payment is pending from the client.'
+    : !flow.payer ? 'Approval is with the Contact Person.' : '';
 
   const save = (nextFlow: ShipmentChargePaymentFlow, paid = false) => {
     if (!user) return;
@@ -269,9 +259,13 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl: invoi
   };
 
   const paymentProofAvailable = !!(flow.clientPaymentProofUrl || flow.financePaymentProofUrl || flow.cashierPaymentProofUrl);
+  const canCreateAdditionalRequest = !!additionalCharge && (
+    (user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id) ||
+    (chargeType === 'DEMURRAGE' && user?.role === 'shipping_line_clerk')
+  );
 
   const submitAdditionalChargeRequest = async () => {
-    if (!user || !additionalCharge || user.role !== 'operation_clerk' || file.assignedOperationClerkId !== user.id) return;
+    if (!user || !additionalCharge || !canCreateAdditionalRequest) return;
     const value = Number(requestAmount);
     if (!Number.isFinite(value) || value <= 0) return toast.error('Enter the charge amount');
     let attachmentUrl = additionalCharge.invoiceUrl;
@@ -335,7 +329,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl: invoi
         {flow.financePaymentProofUrl && <a href={flow.financePaymentProofUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 font-medium text-emerald-800 shadow-sm"><Receipt className="h-4 w-4" />Finance payment proof</a>}
         {flow.cashierPaymentProofUrl && <a href={flow.cashierPaymentProofUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 font-medium text-emerald-800 shadow-sm"><Receipt className="h-4 w-4" />Cashier payment proof</a>}
       </div>
-      {additionalCharge && !flow.status && user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id && (
+      {additionalCharge && !flow.status && canCreateAdditionalRequest && (
         <div className="space-y-2 rounded border border-blue-200 bg-blue-50 p-3">
           <p className="font-medium">Create {config.title} payment request</p>
           <div className="grid gap-2 sm:grid-cols-2">
@@ -375,11 +369,9 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl: invoi
       {!isPaid && flow.payer === 'OFFICE' && flow.status === 'OFFICE_PENDING_OPERATIONS' && canOperations && (
         <div className="space-y-2"><Label>Operations Manager description</Label><Textarea value={operationsComment} onChange={(event) => setOperationsComment(event.target.value)} placeholder="Describe the approval or rejection" /><div className="flex gap-2"><Button size="sm" onClick={() => managerDecision(true, 'operations')}>Approve</Button><Button size="sm" variant="destructive" onClick={() => managerDecision(false, 'operations')}>Reject</Button></div></div>
       )}
-      {flow.operationsComment && <p className="text-slate-600">Operations Manager: {flow.operationsComment}</p>}
       {!isPaid && flow.payer === 'OFFICE' && flow.status === 'OFFICE_PENDING_COO' && canCoo && (
         <div className="space-y-2"><Label>COO description</Label><Textarea value={cooComment} onChange={(event) => setCooComment(event.target.value)} placeholder="Describe the approval or rejection" /><div className="flex gap-2"><Button size="sm" onClick={() => managerDecision(true, 'coo')}>Approve</Button><Button size="sm" variant="destructive" onClick={() => managerDecision(false, 'coo')}>Reject</Button></div></div>
       )}
-      {flow.cooComment && <p className="text-slate-600">COO: {flow.cooComment}</p>}
       {!isPaid && flow.payer === 'OFFICE' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status || '') && canFinance && <div className="space-y-2"><PaymentSourceField id={`${file.id}-${chargeType}-finance-source`} value={paymentSource} onChange={setPaymentSource} /><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => financeSetsPriority('queue')}>Queue for payments</Button><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={() => financeSetsPriority('paid')}>Paid</Button><Button size="sm" onClick={() => financeSetsPriority('cashier')}>Approved for cashier</Button></div></div>}
       {!isPaid && flow.payer === 'OFFICE' && flow.status === 'OFFICE_ON_QUEUE' && canCashier && <p className="text-amber-800">Queued for payments. Only Finance Manager can release this request or mark it paid.</p>}
       {!isPaid && flow.payer === 'OFFICE' && flow.status === 'OFFICE_READY_FOR_CASHIER' && canCashier && <div className="space-y-2"><PaymentSourceField id={`${file.id}-${chargeType}-cashier-source`} value={paymentSource} onChange={setPaymentSource} /><Label>Optional proof of payment (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><Button size="sm" className="bg-green-600 hover:bg-green-700" onClick={cashierPays}><CheckCircle className="mr-2 h-4 w-4" />Confirm payment done</Button></div>}
@@ -393,13 +385,7 @@ export function ShipmentChargePaymentPanel({ file, chargeType, invoiceUrl: invoi
       )}
       {flow.status === 'REJECTED' && <p className="text-red-700">Rejected{flow.operationsComment ? ` by Operations Manager: ${flow.operationsComment}` : flow.cooComment ? ` by COO: ${flow.cooComment}` : ''}</p>}
       {isPaid && <p className="text-green-700">Payment confirmed in the system{flow.operationsPaymentConfirmedAt ? ` by Operations Clerk` : ''}.</p>}
-      {awaitingOperationsConfirmation && <p className="text-amber-800">Payment reported; waiting for the assigned Operations Clerk to confirm it.</p>}
       {isPaid && flow.paymentSource && <p className="text-xs text-slate-600">Paid from {flow.paymentSource.toLowerCase()}.</p>}
-      {flow.status === 'OFFICE_PENDING_OPERATIONS' && !canOperations && <p className="text-slate-600">Waiting for Operations Manager review.</p>}
-      {flow.status === 'OFFICE_PENDING_COO' && !canCoo && <p className="text-slate-600">Waiting for COO review.</p>}
-      {flow.status === 'OFFICE_PENDING_FINANCE' && !canFinance && <p className="text-slate-600">Waiting for Finance Manager to prioritize payment.</p>}
-      {flow.status === 'OFFICE_ON_QUEUE' && !canCashier && <p className="text-slate-600">Queued by Finance Manager{flow.financePriorityAt ? ` on ${new Date(flow.financePriorityAt).toLocaleString()}` : ''}. Awaiting Finance Manager release.</p>}
-      {flow.status === 'OFFICE_READY_FOR_CASHIER' && !canCashier && <p className="text-slate-600">Finance Manager prioritized this request. Waiting for Cashier payment confirmation.</p>}
     </div>
   );
 }

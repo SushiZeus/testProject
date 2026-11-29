@@ -54,6 +54,18 @@ import type { FundingSource } from '@/types';
 const requiresOperationsAndCooApproval = (request: PettyCashRequest) =>
   request.requester?.role === 'permits_clerk' || request.requester?.role === 'shipping_line_clerk';
 
+const requestApprovalProgress = (status: PettyCashStatus) => {
+  if (status === 'PAID') return 'Request approval process completed.';
+  if (status.startsWith('REJECTED')) return 'Request returned by an approver.';
+  const stage = status === 'PENDING_HR_APPROVAL' ? 'HR Manager'
+    : status === 'PENDING_MANAGER_APPROVAL' ? 'Line Manager'
+      : status === 'PENDING_DECLARATION_MANAGER_APPROVAL' ? 'Declaration Manager'
+        : status === 'PENDING_COO_APPROVAL' ? 'COO'
+          : status === 'PENDING_FINANCE' || status === 'ON_QUEUE' ? 'Finance Manager'
+            : status === 'PENDING_PAYMENT' ? 'Cashier' : 'the next approver';
+  return `Request approval is currently with ${stage}.`;
+};
+
 interface PettyCashPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
   fileId?: string; // Pre-selected file ID from navigation
@@ -61,7 +73,7 @@ interface PettyCashPageProps {
 
 export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
   const { user } = useAuthStore();
-  const { requests, updateStatus, createRequest, deleteRequest } = usePettyCashStore();
+  const { requests, updateStatus, createRequest, deleteRequest, addComment } = usePettyCashStore();
   const { addNotification } = useNotificationStore();
   const { files } = useFileStore();
 
@@ -75,6 +87,7 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
     user && getUserCategory(user) === 'manager' ? 'pending' : 'myrequests'
   );
   const [selectedRequest, setSelectedRequest] = useState<PettyCashRequest | null>(null);
+  const [requestDialogueComment, setRequestDialogueComment] = useState('');
   const [paymentSource, setPaymentSource] = useState<FundingSource | ''>('');
 
   const recordPettyPayment = (request: PettyCashRequest) => {
@@ -90,6 +103,13 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
   };
   const [actionDialogOpen, setActionDialogOpen] = useState(false);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
+  const latestViewRequest = selectedRequest ? requests.find((request) => request.id === selectedRequest.id) || selectedRequest : null;
+
+  const postRequestDialogueComment = () => {
+    if (!user || !selectedRequest || !requestDialogueComment.trim()) return;
+    addComment(selectedRequest.id, user.id, requestDialogueComment);
+    setRequestDialogueComment('');
+  };
   const [requestDialogOpen, setRequestDialogOpen] = useState(false);
   const [resubmitDialogOpen, setResubmitDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -1409,8 +1429,25 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
                   </div>
                 )}
 
-                {/* Timeline Section */}
-                <div className="border-t pt-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
+                  <p className="text-sm font-medium text-blue-900">{requestApprovalProgress(selectedRequest.status)}</p>
+                  <Button size="sm" variant="outline" onClick={() => { setViewDialogOpen(false); navigate('petty-cash/history'); }}>Open My Request Tracker</Button>
+                </div>
+
+                <section className="space-y-3 rounded-lg border border-slate-200 p-4">
+                  <h3 className="flex items-center gap-2 font-semibold"><MessageSquare className="h-4 w-4" />Request comments</h3>
+                  <div className="max-h-48 space-y-2 overflow-y-auto">
+                    {(latestViewRequest?.comments || []).length === 0 && <p className="text-sm text-slate-500">No comments yet.</p>}
+                    {(latestViewRequest?.comments || []).map((entry) => {
+                      const author = getManagedUsersSnapshot().find((candidate) => candidate.id === entry.userId);
+                      return <article key={entry.id} className="rounded bg-slate-50 p-3"><div className="flex justify-between gap-2 text-xs text-slate-500"><span className="font-medium text-slate-700">{author?.name || 'System'}{entry.kind === 'APPROVAL' ? ' · Approval update' : ''}</span><time>{new Date(entry.createdAt).toLocaleString()}</time></div><p className="mt-1 whitespace-pre-wrap text-sm">{entry.comment}</p></article>;
+                    })}
+                  </div>
+                  <div className="space-y-2"><Label htmlFor="request-dialog-comment">Add a comment</Label><Textarea id="request-dialog-comment" value={requestDialogueComment} onChange={(event) => setRequestDialogueComment(event.target.value)} rows={2} placeholder="Write a comment about this request..." /><Button size="sm" disabled={!requestDialogueComment.trim()} onClick={postRequestDialogueComment}><MessageSquare className="mr-2 h-4 w-4" />Add Comment</Button></div>
+                </section>
+
+                {/* Detailed stage rows are kept hidden; the summary and comment thread above replace the approval information. */}
+                <div className="hidden">
                   <h3 className="text-base font-semibold mb-4 flex items-center gap-2">
                     <Clock className="w-5 h-5 text-blue-600" />
                     Timeline of Events

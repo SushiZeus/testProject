@@ -448,6 +448,8 @@ export interface ShipmentFile {
   doPaymentRequestRequestedAt?: Date;
   doPaymentRequestPaidAt?: Date;
   deliveryOrderApplicationPayment?: ShipmentChargePaymentFlow;
+  deliveryOrderExpiryDate?: string;
+  dropOffExpiryDate?: string;
 
   // Accounts and client invoicing
   proformaInvoiceUrl?: string;
@@ -495,6 +497,7 @@ export interface ShipmentFile {
   swissportChargesAmount?: number;
   swissportChargesCurrency?: string;
   additionalChargesDecision?: AdditionalChargeDecision;
+  demurrageDecision?: AdditionalChargeDecision;
   additionalCharges?: ShipmentAdditionalCharge[];
   operationsDoneAt?: Date; // NEW: When operations are complete (after port charges paid for SEA)
   
@@ -636,6 +639,15 @@ export interface FileComment {
 }
 
 // Petty Cash Request Interface
+export interface PettyCashRequestComment {
+  id: string;
+  userId: string;
+  comment: string;
+  createdAt: Date;
+  kind: 'DISCUSSION' | 'APPROVAL';
+  action?: string;
+}
+
 export interface PettyCashRequest {
   id: string;
   requestNumber: string;
@@ -680,6 +692,7 @@ export interface PettyCashRequest {
   paidAt?: Date;
   paymentReference?: string;
   paymentSource?: FundingSource;
+  comments?: PettyCashRequestComment[];
   
   createdAt: Date;
   updatedAt: Date;

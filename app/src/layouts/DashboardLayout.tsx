@@ -125,6 +125,12 @@ const navItems: NavItem[] = [
     roles: ['*']
   },
   {
+    label: 'My Request Tracker',
+    icon: FileText,
+    href: 'petty-cash/history',
+    roles: ['*']
+  },
+  {
     label: 'Accounts & Invoicing',
     icon: Receipt,
     href: 'accounts',

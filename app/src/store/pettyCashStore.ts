@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import type { FundingSource, PettyCashRequest, PettyCashStatus } from '@/types';
+import type { FundingSource, PettyCashRequest, PettyCashRequestComment, PettyCashStatus } from '@/types';
 import { mockPettyCashRequests, getUserById } from '@/data/mockData';
 import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { getInitialPettyCashRoute } from '@/utils/requestRouting';
@@ -33,6 +33,7 @@ interface PettyCashState {
       hrComment?: string;
     }
   ) => void;
+  addComment: (requestId: string, userId: string, comment: string) => void;
   deleteRequest: (requestId: string) => void;
   getRequestById: (id: string) => PettyCashRequest | undefined;
   getRequestsByFile: (fileId: string) => PettyCashRequest[];
@@ -63,15 +64,29 @@ const loadPettyCashState = () => {
     if (savedState) {
       const parsed = JSON.parse(savedState);
       return {
-        requests: parsed.requests.map((r: any) => ({
-          ...r,
-          createdAt: new Date(r.createdAt),
-          updatedAt: new Date(r.updatedAt),
-          managerActionAt: r.managerActionAt ? new Date(r.managerActionAt) : undefined,
-          cooActionAt: r.cooActionAt ? new Date(r.cooActionAt) : undefined,
-          financeActionAt: r.financeActionAt ? new Date(r.financeActionAt) : undefined,
-          paidAt: r.paidAt ? new Date(r.paidAt) : undefined,
-        })),
+        requests: parsed.requests.map((r: any) => {
+          const savedComments: PettyCashRequestComment[] = (r.comments || []).map((comment: any) => ({ ...comment, createdAt: new Date(comment.createdAt) }));
+          const legacyComments: PettyCashRequestComment[] = [
+            ['hrManagerId', 'hrComment', 'hrActionAt', 'HR review'],
+            ['managerId', 'managerComment', 'managerActionAt', 'Manager review'],
+            ['declarationManagerId', 'declarationManagerComment', 'declarationManagerActionAt', 'Declaration Manager review'],
+            ['cooId', 'cooComment', 'cooActionAt', 'COO review'],
+            ['financeManagerId', 'financeComment', 'financeActionAt', 'Finance review'],
+          ].flatMap(([actorKey, commentKey, dateKey, action]) => r[commentKey] ? [{
+            id: `legacy-${actorKey}-${r.id}`, userId: r[actorKey] || r.requestedBy, comment: r[commentKey],
+            createdAt: new Date(r[dateKey] || r.updatedAt || r.createdAt), kind: 'APPROVAL' as const, action,
+          }] : []);
+          return {
+            ...r,
+            createdAt: new Date(r.createdAt),
+            updatedAt: new Date(r.updatedAt),
+            managerActionAt: r.managerActionAt ? new Date(r.managerActionAt) : undefined,
+            cooActionAt: r.cooActionAt ? new Date(r.cooActionAt) : undefined,
+            financeActionAt: r.financeActionAt ? new Date(r.financeActionAt) : undefined,
+            paidAt: r.paidAt ? new Date(r.paidAt) : undefined,
+            comments: savedComments.length ? savedComments : legacyComments,
+          };
+        }),
       };
     }
   } catch (error) {
@@ -162,6 +177,7 @@ export const usePettyCashStore = (): PettyCashState => {
         ...data,
         ...approvalRoute,
         status: approvalRoute.status,
+        comments: [],
         createdAt: new Date(),
         updatedAt: new Date(),
       };
@@ -177,23 +193,39 @@ export const usePettyCashStore = (): PettyCashState => {
     updateStatus: (requestId, newStatus, data = {}) => {
       state = {
         ...state,
-        requests: state.requests.map((r: PettyCashRequest) =>
-          r.id === requestId
-            ? {
+        requests: state.requests.map((r: PettyCashRequest) => {
+          if (r.id !== requestId) return r;
+          const now = new Date();
+          const commentByStage = data.hrComment || data.managerComment || data.declarationManagerComment || data.cooComment || data.financeComment || '';
+          const actorId = data.hrManagerId || data.managerId || data.declarationManagerId || data.cooId || data.financeManagerId || data.cashierId || r.requestedBy;
+          const action = newStatus.replace(/_/g, ' ').toLowerCase();
+          const event: PettyCashRequestComment = {
+            id: crypto.randomUUID(), userId: actorId, comment: commentByStage.trim() || `Request moved to ${action}.`,
+            createdAt: now, kind: 'APPROVAL', action,
+          };
+          return {
                 ...r,
                 ...data,
                 status: newStatus,
-                updatedAt: new Date(),
-                ...(data.hrManagerId && { hrActionAt: new Date() }),
-                ...(data.managerId && { managerActionAt: new Date() }),
-                ...(data.declarationManagerId && { declarationManagerActionAt: new Date() }),
-                ...(data.cooId && { cooActionAt: new Date() }),
-                ...(data.financeManagerId && { financeActionAt: new Date() }),
-                ...(data.cashierId && { paidAt: new Date() }),
-              }
-            : r
-        ),
+                updatedAt: now,
+                comments: [...(r.comments || []), event],
+                ...(data.hrManagerId && { hrActionAt: now }),
+                ...(data.managerId && { managerActionAt: now }),
+                ...(data.declarationManagerId && { declarationManagerActionAt: now }),
+                ...(data.cooId && { cooActionAt: now }),
+                ...(data.financeManagerId && { financeActionAt: now }),
+                ...(data.cashierId && { paidAt: now }),
+          };
+        }),
       };
+      notify();
+    },
+
+    addComment: (requestId, userId, comment) => {
+      const text = comment.trim();
+      if (!text) return;
+      const entry: PettyCashRequestComment = { id: crypto.randomUUID(), userId, comment: text, createdAt: new Date(), kind: 'DISCUSSION' };
+      state = { ...state, requests: state.requests.map((request: PettyCashRequest) => request.id === requestId ? { ...request, comments: [...(request.comments || []), entry], updatedAt: new Date() } : request) };
       notify();
     },
 

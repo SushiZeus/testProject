@@ -1,8 +1,15 @@
 # Project change log
 
+## 2026-11-29 · Request tracker and Shipping Line expiry controls
+
+- Added the “My Request Tracker” for each user's petty-cash requests, with current approver stage, persisted approval comments, and a discussion thread in the request detail dialog. Per-file cash requests are locked to the selected shipment; the general Request Cash form can remain unlinked or choose a shipment.
+- Moved FCL demurrage selection to the Shipping Line Clerk, kept payment confirmation with the assigned Operations Clerk, and made FCL Operations completion wait for the Shipping Line demurrage decision and all selected payments.
+- Added required Delivery Order expiry dates and optional Drop Off upload plus its expiry date to the Shipping Line workflow. Both uploads accept documents and photos.
+- TypeScript and Vite production build passed. Existing build warnings remain for stale Browserslist data, mixed dynamic/static imports, and the large app bundle. No Netlify deployment.
+
 ## 2026-11-29 · Additional charge selection and final payment confirmation
 
-- Added a per-file Operations Clerk decision for additional charges or none. Available options are AIR: Swissport or Customs Warehouse Rent; SEA LCL: Port Charges or Customs Warehouse Rent; SEA FCL: Port Charges, Demurrage, or Customs Warehouse Rent. Each selected fee has a separate amount/invoice and uses the established contact-person and office approval path.
+- Added a per-file Operations Clerk decision for additional charges or none. Available options are AIR: Swissport or Customs Warehouse Rent; SEA LCL: Port Charges or Customs Warehouse Rent; SEA FCL: Port Charges or Customs Warehouse Rent. FCL demurrage selection is handled separately in the Shipping Line module. Each selected fee has a separate amount/invoice and uses the established contact-person and office approval path.
 - Added a final “Payments Confirmed” action for the assigned Operations Clerk after a client/office payment is reported and proof is available. Updated shipment statuses, dashboard action tasks, accounts cost rows, local shared client-payment storage, and Operations completion gates to reflect that final confirmation.
 - TypeScript check and Vite production build passed. The build retains existing large-bundle and mixed dynamic/static import warnings. No automated tests run. Local ERP source; no Netlify deployment.
 
@@ -226,7 +233,7 @@
 ## 2026-11-13 · Handoff workflow
 
 - User confirmed that future code developments should be saved and tracked through this handoff folder and the existing local Git repository.
-- Keep source edits in `app/`, record each completed task here, and make focused local commits when the change scope is clear. Do not push unless asked.
+- Keep source edits in `app/`, record each completed task here, and make focused commits. The user authorized pushing completed updates to `SushiZeus/testProject` on `main`; do not deploy to Netlify for local development.
 
 ## 2026-11-13
 

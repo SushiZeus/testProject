@@ -35,6 +35,7 @@ import { statusColors } from '@/utils/statusColors';
 import { formatShipmentStatus, getShipmentDisplayStatus } from '@/utils/shipmentStatus';
 import { ShipmentChargePaymentPanel } from '@/components/ShipmentChargePaymentPanel';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { ShippingLineDemurragePanel } from '@/components/ShippingLineDemurragePanel';
 import { getDeclarationPaymentContactIds } from '@/utils/declarationPaymentAccess';
 
 interface ShippingLinePageProps {
@@ -56,6 +57,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
   const [pettyCashDialogOpen, setPettyCashDialogOpen] = useState(false);
   const [doPaymentRequestDialogOpen, setDoPaymentRequestDialogOpen] = useState(false);
   const [selectedFileForCash, setSelectedFileForCash] = useState<string>('none');
+  const [cashRequestFileLocked, setCashRequestFileLocked] = useState(false);
   const [selectedFileForDoPayment, setSelectedFileForDoPayment] = useState<ShipmentFile | null>(null);
   const [pettyCashForm, setPettyCashForm] = useState({
     amount: '',
@@ -74,6 +76,8 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     invoiceFile: null as File | null,
     documentFile: null as File | null,
     dropOffFile: null as File | null,
+    deliveryOrderExpiryDate: '',
+    dropOffExpiryDate: '',
   });
   const [shippingDetailsForm, setShippingDetailsForm] = useState({
     containerNumbers: '',
@@ -133,12 +137,21 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
   const handleDeliveryOrderSubmit = async () => {
     if (!selectedFile || !user) return;
 
-    if (!deliveryOrderForm.documentFile) {
-      toast.error('Please select the delivery order document to upload');
+    if (!deliveryOrderForm.documentFile && !deliveryOrderForm.dropOffFile) {
+      toast.error('Select a Delivery Order or Drop Off document to upload');
       return;
     }
-
-    const uploadedDocument = await uploadDocument({ file: deliveryOrderForm.documentFile, category: 'shipment', subCategory: 'delivery_order', relatedFileId: selectedFile.id, description: `Delivery Order for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id);
+    if (deliveryOrderForm.documentFile && !deliveryOrderForm.deliveryOrderExpiryDate) {
+      toast.error('Enter the Delivery Order expiry date');
+      return;
+    }
+    if (deliveryOrderForm.dropOffFile && !deliveryOrderForm.dropOffExpiryDate) {
+      toast.error('Enter the Drop Off expiry date');
+      return;
+    }
+    const uploadedDocument = deliveryOrderForm.documentFile
+      ? await uploadDocument({ file: deliveryOrderForm.documentFile, category: 'shipment', subCategory: 'delivery_order', relatedFileId: selectedFile.id, description: `Delivery Order for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id)
+      : undefined;
     const dropOffDocument = deliveryOrderForm.dropOffFile
       ? await uploadDocument({ file: deliveryOrderForm.dropOffFile, category: 'shipment', subCategory: 'drop_off', relatedFileId: selectedFile.id, description: `Drop Off document for ${selectedFile.fileNumber}`, visibility: 'public' }, user.id)
       : undefined;
@@ -147,14 +160,14 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
       selectedFile.status,
       user.id,
       {
-        deliveryOrderDocumentUrl: uploadedDocument.fileUrl,
+        ...(uploadedDocument ? { deliveryOrderDocumentUrl: uploadedDocument.fileUrl, deliveryOrderSubmittedAt: new Date(), deliveryOrderExpiryDate: deliveryOrderForm.deliveryOrderExpiryDate } : {}),
         ...(dropOffDocument ? { dropOffDocumentUrl: dropOffDocument.fileUrl } : {}),
-        deliveryOrderSubmittedAt: new Date(),
+        ...(dropOffDocument ? { dropOffExpiryDate: deliveryOrderForm.dropOffExpiryDate } : {}),
       }
     );
 
     // Notify Operations Manager (ID: 5)
-    addNotification({
+    uploadedDocument && addNotification({
       userId: '5',
       title: 'Delivery Order Submitted',
       message: `Delivery order for file ${selectedFile.fileNumber} has been submitted and is now available in Operations`,
@@ -164,7 +177,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     });
 
     // Also notify all Operation Clerks (IDs: 6, 13, 14)
-    ['6', '13', '14'].forEach(clerkId => {
+    uploadedDocument && ['6', '13', '14'].forEach(clerkId => {
       addNotification({
         userId: clerkId,
         title: 'Delivery Order Available',
@@ -175,9 +188,9 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
       });
     });
 
-    toast.success('Delivery order submitted successfully - Now available in Operations');
+    toast.success(uploadedDocument ? 'Delivery Order uploaded successfully' : 'Drop Off document uploaded successfully');
     setDeliveryOrderDialogOpen(false);
-    setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
+    setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null, deliveryOrderExpiryDate: '', dropOffExpiryDate: '' });
     setSelectedFile(null);
   };
 
@@ -242,6 +255,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
     setPettyCashDialogOpen(false);
     setPettyCashForm({ amount: '', currency: 'TZS', description: '' });
     setSelectedFileForCash('none');
+    setCashRequestFileLocked(false);
   };
 
   // NEW: Handle DO Payment Request
@@ -302,7 +316,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
             Manage SEA shipments delivery orders and shipping documentation
           </p>
         </div>
-        <Button onClick={() => setPettyCashDialogOpen(true)}>
+        <Button onClick={() => { setSelectedFileForCash('none'); setCashRequestFileLocked(false); setPettyCashDialogOpen(true); }}>
           <DollarSign className="w-4 h-4 mr-2" />
           Request Petty Cash
         </Button>
@@ -482,7 +496,11 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                                !file.deliveryOrderSubmittedAt && (
                                 <Button 
                                   size="sm" 
-                                  onClick={() => { setSelectedFile(file); setDeliveryOrderDialogOpen(true); }}
+                                  onClick={() => {
+                                    setSelectedFile(file);
+                                    setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null, deliveryOrderExpiryDate: '', dropOffExpiryDate: '' });
+                                    setDeliveryOrderDialogOpen(true);
+                                  }}
                                   className="bg-green-600 hover:bg-green-700 text-white"
                                 >
                                   <CheckCircle className="w-3 h-3 mr-1" />
@@ -496,6 +514,13 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                                   ✓ DO Submitted
                                 </Badge>
                               )}
+                              {file.deliveryOrderDocumentUrl && <p className="w-full text-xs text-slate-600">D.O expires: {file.deliveryOrderExpiryDate || 'Not recorded'}</p>}
+                              {file.dropOffDocumentUrl && <p className="w-full text-xs text-slate-600">Drop Off expires: {file.dropOffExpiryDate || 'Not recorded'}</p>}
+                              {file.deliveryOrderDocumentUrl && !file.dropOffDocumentUrl && <Button size="sm" variant="outline" onClick={() => {
+                                setSelectedFile(file);
+                                setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null, deliveryOrderExpiryDate: file.deliveryOrderExpiryDate || '', dropOffExpiryDate: '' });
+                                setDeliveryOrderDialogOpen(true);
+                              }}><Upload className="mr-1 h-3 w-3" />Upload Drop Off</Button>}
 
                               {/* Request Petty Cash for this file */}
                               <Button 
@@ -503,6 +528,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                                 variant="outline"
                                 onClick={() => { 
                                   setSelectedFileForCash(file.id);
+                                  setCashRequestFileLocked(true);
                                   setPettyCashDialogOpen(true);
                                 }}
                                 className="border-orange-300 text-orange-600 hover:bg-orange-50"
@@ -510,6 +536,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                                 <DollarSign className="w-3 h-3 mr-1" />
                                 Request Cash
                               </Button>
+                              {file.seaFreightType === 'FCL' && <div className="basis-full"><ShippingLineDemurragePanel file={file} /></div>}
                             </div>
                           </td>
                         </tr>
@@ -718,7 +745,11 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
             </div>
 
             <div className="space-y-2">
-              <Label>Delivery Order Document *</Label>
+              <Label>Delivery Order document or Drop Off document</Label>
+              <div className="grid gap-3 rounded-md border border-blue-100 bg-blue-50/60 p-3 sm:grid-cols-2">
+                <div><Label htmlFor="delivery-order-expiry">Delivery Order expiry date *</Label><Input id="delivery-order-expiry" type="date" value={deliveryOrderForm.deliveryOrderExpiryDate} onChange={(e) => setDeliveryOrderForm({ ...deliveryOrderForm, deliveryOrderExpiryDate: e.target.value })} /></div>
+                {selectedFile?.deliveryOrderExpiryDate && <p className="self-end text-xs text-slate-600">Current D.O expiry: {selectedFile.deliveryOrderExpiryDate}</p>}
+              </div>
               <div className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-blue-400 transition-colors cursor-pointer">
                 <input
                   type="file"
@@ -746,6 +777,10 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
             </div>
             <div className="space-y-2">
               <Label>Drop Off Document (optional)</Label>
+              <div className="grid gap-3 rounded-md border border-blue-100 bg-blue-50/60 p-3 sm:grid-cols-2">
+                <div><Label htmlFor="drop-off-expiry">Drop Off expiry date {deliveryOrderForm.dropOffFile ? '*' : '(when uploading)'}</Label><Input id="drop-off-expiry" type="date" value={deliveryOrderForm.dropOffExpiryDate} onChange={(e) => setDeliveryOrderForm({ ...deliveryOrderForm, dropOffExpiryDate: e.target.value })} /></div>
+                {selectedFile?.dropOffExpiryDate && <p className="self-end text-xs text-slate-600">Current Drop Off expiry: {selectedFile.dropOffExpiryDate}</p>}
+              </div>
               <div className="border-2 border-dashed border-gray-200 rounded-lg p-4 text-center hover:border-blue-400 transition-colors cursor-pointer">
                 <input
                   type="file"
@@ -766,13 +801,13 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
           <DialogFooter>
             <Button variant="outline" onClick={() => {
               setDeliveryOrderDialogOpen(false);
-              setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null });
+              setDeliveryOrderForm({ invoiceFile: null, documentFile: null, dropOffFile: null, deliveryOrderExpiryDate: '', dropOffExpiryDate: '' });
             }}>
               Cancel
             </Button>
             <Button 
               onClick={handleDeliveryOrderSubmit}
-              disabled={!deliveryOrderForm.documentFile}
+              disabled={(!deliveryOrderForm.documentFile && !deliveryOrderForm.dropOffFile) || (!!deliveryOrderForm.documentFile && !deliveryOrderForm.deliveryOrderExpiryDate) || (!!deliveryOrderForm.dropOffFile && !deliveryOrderForm.dropOffExpiryDate)}
               className="bg-green-600 hover:bg-green-700 text-white"
             >
               <CheckCircle className="w-4 h-4 mr-2" />
@@ -797,7 +832,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
               <DollarSign className="w-6 h-6 text-blue-600 flex-shrink-0" />
               <div>
                 <p className="text-sm text-blue-700">
-                  Approval workflow: Operations Manager → COO → Finance Manager → Cashier
+                  Approval is with the assigned reviewer. Track its current step and comments in My Request Tracker.
                 </p>
               </div>
             </div>
@@ -805,6 +840,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
             <div className="space-y-2">
               <Label>File (Optional)</Label>
               <Select
+                disabled={cashRequestFileLocked}
                 value={selectedFileForCash || 'none'}
                 onValueChange={(value) => setSelectedFileForCash(value === 'none' ? '' : value)}
               >
@@ -820,9 +856,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
                   ))}
                 </SelectContent>
               </Select>
-              <p className="text-xs text-gray-500">
-                You can request petty cash without selecting a file
-              </p>
+              <p className="text-xs text-gray-500">{cashRequestFileLocked ? 'This request is linked to the shipment selected in the file row.' : 'Select a file to link this request, or leave it as a general request.'}</p>
             </div>
 
             <div className="space-y-2">
@@ -875,6 +909,7 @@ export function ShippingLinePage({ navigate }: ShippingLinePageProps) {
               setPettyCashDialogOpen(false);
               setPettyCashForm({ amount: '', currency: 'TZS', description: '' });
               setSelectedFileForCash('none');
+              setCashRequestFileLocked(false);
             }}>
               Cancel
             </Button>

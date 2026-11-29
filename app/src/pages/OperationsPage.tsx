@@ -291,11 +291,12 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     (!hasPortChargesRequest(file) || !!file.portChargesPaidAt || !!file.portChargesPayment?.operationsPaymentConfirmedAt) &&
     (!hasSwissportChargesRequest(file) || isSwissportChargesPaid(file));
   const additionalChargeSelectionComplete = (file: ShipmentFile) => {
-    if (file.additionalChargesDecision === 'NO_ADDITIONAL_CHARGES') return legacyAdditionalChargesComplete(file);
+    const selectedPaymentsComplete = (file.additionalCharges || []).every((charge) => !!charge.paymentFlow?.operationsPaymentConfirmedAt);
+    if (file.additionalChargesDecision === 'NO_ADDITIONAL_CHARGES') return selectedPaymentsComplete && legacyAdditionalChargesComplete(file);
     if (file.additionalChargesDecision !== 'ADDITIONAL_CHARGES') return false;
     const hasLegacyCharge = hasPortChargesRequest(file) || hasSwissportChargesRequest(file);
     return (!!file.additionalCharges?.length || hasLegacyCharge) &&
-      (file.additionalCharges || []).every((charge) => !!charge.paymentFlow?.operationsPaymentConfirmedAt) &&
+      selectedPaymentsComplete &&
       legacyAdditionalChargesComplete(file);
   };
   const airSwissportComplete = (file: ShipmentFile) => {
@@ -310,9 +311,10 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     additionalChargeSelectionComplete(file) && hasReleaseOrder(file) && airSwissportComplete(file) &&
     hasCargoVerification(file) && permitsAreComplete(file);
   const canMarkSeaOperationsDone = (file: ShipmentFile) =>
-    additionalChargeSelectionComplete(file) && hasReleaseOrder(file) && hasDeliveryOrder(file) && hasCargoVerification(file) && permitsAreComplete(file);
+    additionalChargeSelectionComplete(file) && (file.seaFreightType !== 'FCL' || !!file.demurrageDecision) && hasReleaseOrder(file) && hasDeliveryOrder(file) && hasCargoVerification(file) && permitsAreComplete(file);
   const seaOperationsBlockReason = (file: ShipmentFile) =>
     hasPendingPermits(file) ? 'WAITING FOR PERMITS' :
+    file.seaFreightType === 'FCL' && !file.demurrageDecision ? 'Waiting for Shipping Line Clerk demurrage selection' :
     !additionalChargeSelectionComplete(file) ? 'Record additional charges or select no additional charges' :
     !hasReleaseOrder(file) ? 'Upload Release Order first' :
     !hasDeliveryOrder(file) ? 'WAITING FOR DELIVERY ORDER' :

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DollarSign, CheckCircle, XCircle, Clock, FileText, Filter } from 'lucide-react';
+import { DollarSign, CheckCircle, XCircle, Clock, FileText, Filter, MessageSquare, Send } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -26,6 +26,8 @@ import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { useFileStore } from '@/store/fileStore';
+import { Textarea } from '@/components/ui/textarea';
+import { getUserById } from '@/data/mockData';
 
 interface PettyCashHistoryPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
@@ -33,11 +35,12 @@ interface PettyCashHistoryPageProps {
 
 export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
   const { user } = useAuthStore();
-  const { getRequestsByRequester } = usePettyCashStore();
+  const { getRequestsByRequester, addComment } = usePettyCashStore();
   const { files } = useFileStore();
 
   const [selectedRequest, setSelectedRequest] = useState<PettyCashRequest | null>(null);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
+  const [discussionComment, setDiscussionComment] = useState('');
   const [filters, setFilters] = useState({
     dateFrom: '',
     dateTo: '',
@@ -55,6 +58,27 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
   }
 
   const myPettyCashRequests = getRequestsByRequester(user.id);
+  const activeRequest = selectedRequest ? myPettyCashRequests.find((request) => request.id === selectedRequest.id) || selectedRequest : null;
+
+  const approvalReached = (status: PettyCashStatus) => {
+    const stages: Partial<Record<PettyCashStatus, string>> = {
+      PENDING_HR_APPROVAL: 'HR Manager', PENDING_MANAGER_APPROVAL: 'Line Manager',
+      PENDING_DECLARATION_MANAGER_APPROVAL: 'Declaration Manager', PENDING_COO_APPROVAL: 'COO',
+      PENDING_FINANCE: 'Finance Manager', PENDING_PAYMENT: 'Finance Manager', ON_QUEUE: 'Finance Manager',
+      REJECTED_BY_HR: 'HR Manager (returned)',
+      REJECTED_BY_MANAGER: 'Line Manager (returned)', REJECTED_BY_DECLARATION_MANAGER: 'Declaration Manager (returned)',
+      REJECTED_BY_COO: 'COO (returned)', REJECTED_BACK_TO_CLERK: 'Approver (returned)',
+    };
+    if (status === 'PAID') return 'Completed';
+    if (status === 'APPROVED_BY_COO' || status === 'COO_DIRECT_TO_FINANCE') return 'Approved for payment';
+    return `Approval is with ${stages[status] || status.replace(/_/g, ' ').toLowerCase()}`;
+  };
+
+  const submitDiscussionComment = () => {
+    if (!activeRequest || !user || !discussionComment.trim()) return;
+    addComment(activeRequest.id, user.id, discussionComment);
+    setDiscussionComment('');
+  };
 
   // Filter petty cash requests
   const filteredPettyCashRequests = myPettyCashRequests.filter((request: PettyCashRequest) => {
@@ -201,8 +225,8 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle>Petty Cash Request History</CardTitle>
-              <CardDescription>All your petty cash requests and their status</CardDescription>
+              <CardTitle>My Request Tracker</CardTitle>
+              <CardDescription>Track each request’s current approval step and discuss it with its approvers.</CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={clearFilters}>
               <Filter className="w-4 h-4 mr-2" />
@@ -280,6 +304,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                   <th className="text-left py-3 px-4 font-medium text-gray-500">Description</th>
                   <th className="text-left py-3 px-4 font-medium text-gray-500">File</th>
                   <th className="text-left py-3 px-4 font-medium text-gray-500">Status</th>
+                  <th className="text-left py-3 px-4 font-medium text-gray-500">Approval progress</th>
                   <th className="text-left py-3 px-4 font-medium text-gray-500">Date</th>
                   <th className="text-left py-3 px-4 font-medium text-gray-500">Actions</th>
                 </tr>
@@ -287,7 +312,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
               <tbody>
                 {filteredPettyCashRequests.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-gray-500">
+                    <td colSpan={8} className="py-8 text-center text-gray-500">
                       <DollarSign className="w-12 h-12 mx-auto mb-3 opacity-50" />
                       <p>No petty cash requests found</p>
                     </td>
@@ -320,6 +345,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                           {request.status.replace(/_/g, ' ')}
                         </Badge>
                       </td>
+                      <td className="py-4 px-4 text-sm text-slate-700">{approvalReached(request.status)}</td>
                       <td className="py-4 px-4">
                         <p className="text-sm">{new Date(request.createdAt).toLocaleDateString('en-GB')}</p>
                       </td>
@@ -354,7 +380,7 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
             </DialogDescription>
           </DialogHeader>
 
-          {selectedRequest && (
+          {selectedRequest && activeRequest && (
             <div className="space-y-4 py-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -393,33 +419,29 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
                 <p className="text-sm">{new Date(selectedRequest.createdAt).toLocaleString('en-GB')}</p>
               </div>
 
-              {selectedRequest.hrComment && (
-                <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                  <Label className="text-blue-700">HR Manager Comment</Label>
-                  <p className="text-sm text-blue-600 mt-1">{selectedRequest.hrComment}</p>
+              <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900">
+                {approvalReached(activeRequest.status)}
+              </div>
+              <section className="space-y-3 rounded-lg border p-4">
+                <div className="flex items-center gap-2 font-semibold"><MessageSquare className="h-4 w-4" />Request discussion and approval comments</div>
+                <div className="max-h-64 space-y-3 overflow-y-auto">
+                  {(activeRequest.comments || []).length === 0 && <p className="text-sm text-slate-500">No comments yet.</p>}
+                  {[...(activeRequest.comments || [])].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()).map((entry) => (
+                    <article key={entry.id} className="rounded-md bg-slate-50 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                        <span className="font-medium text-slate-700">{getUserById(entry.userId)?.name || 'System'}{entry.kind === 'APPROVAL' ? ' · Approval update' : ''}</span>
+                        <time>{new Date(entry.createdAt).toLocaleString('en-GB')}</time>
+                      </div>
+                      <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">{entry.comment}</p>
+                    </article>
+                  ))}
                 </div>
-              )}
-
-              {selectedRequest.managerComment && (
-                <div className="p-3 bg-green-50 rounded-lg border border-green-200">
-                  <Label className="text-green-700">Manager Comment</Label>
-                  <p className="text-sm text-green-600 mt-1">{selectedRequest.managerComment}</p>
+                <div className="space-y-2">
+                  <Label htmlFor="request-discussion-comment">Add a comment</Label>
+                  <Textarea id="request-discussion-comment" value={discussionComment} onChange={(event) => setDiscussionComment(event.target.value)} placeholder="Write a message about this request..." rows={3} />
+                  <Button size="sm" disabled={!discussionComment.trim()} onClick={submitDiscussionComment}><Send className="mr-2 h-4 w-4" />Send comment</Button>
                 </div>
-              )}
-
-              {selectedRequest.cooComment && (
-                <div className="p-3 bg-purple-50 rounded-lg border border-purple-200">
-                  <Label className="text-purple-700">COO Comment</Label>
-                  <p className="text-sm text-purple-600 mt-1">{selectedRequest.cooComment}</p>
-                </div>
-              )}
-
-              {selectedRequest.financeComment && (
-                <div className="p-3 bg-indigo-50 rounded-lg border border-indigo-200">
-                  <Label className="text-indigo-700">Finance Manager Comment</Label>
-                  <p className="text-sm text-indigo-600 mt-1">{selectedRequest.financeComment}</p>
-                </div>
-              )}
+              </section>
             </div>
           )}
         </DialogContent>

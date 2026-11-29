@@ -56,12 +56,16 @@ The local page is `http://127.0.0.1:5179/`. If the server process ends, use the 
 - Petty cash requests from Permits Clerks and Shipping Line Clerks go to the Operations Manager first, then the normal approvals.
 - All signed-in roles can access the File Comments page and comment on a shipment file. Comment alerts are limited to assigned clerks, Declaration/Operations Managers, and the COO; do not notify all Shipping Line Clerks by default.
 - Comment and file state currently use browser `localStorage`. Tabs on the same browser profile can synchronize updates, but different devices do not share a central comment store without a backend/API.
+- Petty-cash fund requests are tracked per requester in the “My Request Tracker” module with a current approval stage, retained approval comments, and request discussion comments. A request created from a shipment row is fixed to that shipment; the general Request Cash form may link an optional shipment or remain general.
+- For SEA FCL files, the Shipping Line Clerk records whether demurrage applies and, if applicable, creates its file-linked payment request. Operations must still confirm all associated payments before marking Operations Completed. The Operations Clerk's additional-charge choices do not include demurrage.
+- Shipping Line Clerks upload the Delivery Order with its expiry date and may separately upload a Drop Off document with its expiry date. Both accept common document and photo formats.
 
 ## Latest verified deployment
 
 - Private production URL: https://dow-elef-erp-test.netlify.app/
 - Verified deployment URL: https://6af84957ce34e4f5e84431b9--dow-elef-erp-test.netlify.app/
 - Deployment date: 2026-11-14
+- Later changes are local source changes unless the user explicitly asks to publish; the user has authorized commits and pushes to `SushiZeus/testProject` on `main`. Do not deploy to Netlify for local development updates.
 - Latest checked build: TypeScript project check passed; Vite production build passed.
 - Existing storage checks: 3 passed, 0 failed (`node --test tests\storage.test.mjs`).
 - Netlify access is private. The user's 2026-11-13 approval covered publishing seeded test credentials to this private site only. It does not authorize exposing the site, changing access controls, or publishing real credentials or unrelated private data.

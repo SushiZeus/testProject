@@ -23,7 +23,7 @@ const labels: Record<AdditionalCharge['type'], string> = {
 const optionsFor = (file: ShipmentFile): AdditionalCharge['type'][] => file.transportMode === 'AIR'
   ? ['SWISSPORT', 'CUSTOMS_WAREHOUSE_RENT']
   : file.transportMode === 'SEA' && file.seaFreightType === 'FCL'
-    ? ['PORT', 'DEMURRAGE', 'CUSTOMS_WAREHOUSE_RENT']
+    ? ['PORT', 'CUSTOMS_WAREHOUSE_RENT']
     : file.transportMode === 'SEA'
       ? ['PORT', 'CUSTOMS_WAREHOUSE_RENT']
       : [];
@@ -44,7 +44,7 @@ export function AdditionalChargesPanel({ file }: Props) {
 
   const setDecision = (value: AdditionalChargeDecision) => {
     if (!user || !canSelect) return;
-    if (value === 'NO_ADDITIONAL_CHARGES' && charges.some((charge) => !!charge.paymentFlow?.status)) {
+    if (value === 'NO_ADDITIONAL_CHARGES' && charges.some((charge) => charge.type !== 'DEMURRAGE' && !!charge.paymentFlow?.status)) {
       toast.error('A charge request has already started. Keep the additional charges selection and complete its payment.');
       return;
     }
@@ -54,7 +54,7 @@ export function AdditionalChargesPanel({ file }: Props) {
     }
     updateFileStatus(file.id, file.status, user.id, {
       additionalChargesDecision: value,
-      ...(value === 'NO_ADDITIONAL_CHARGES' ? { additionalCharges: [] } : {}),
+      ...(value === 'NO_ADDITIONAL_CHARGES' ? { additionalCharges: charges.filter((charge) => charge.type === 'DEMURRAGE') } : {}),
     });
   };
 
@@ -96,16 +96,16 @@ export function AdditionalChargesPanel({ file }: Props) {
           </label>
           <label className="flex cursor-pointer items-center gap-2 text-sm">
             <Checkbox checked={decision === 'NO_ADDITIONAL_CHARGES'} onCheckedChange={(checked) => checked && setDecision('NO_ADDITIONAL_CHARGES')} />
-            <span>No additional charges</span>
+            <span>{file.transportMode === 'SEA' && file.seaFreightType === 'FCL' ? 'No other additional charges' : 'No additional charges'}</span>
           </label>
         </div>
       ) : !decision ? (
         <p className="text-sm text-amber-800">Waiting for the assigned Operations Clerk to record whether additional charges apply.</p>
       ) : null}
 
-      {decision === 'ADDITIONAL_CHARGES' && (
+      {(decision === 'ADDITIONAL_CHARGES' || charges.some((charge) => charge.type === 'DEMURRAGE')) && (
         <div className="space-y-3">
-          {canSelect && options.length > 0 && (
+          {decision === 'ADDITIONAL_CHARGES' && canSelect && options.length > 0 && (
             <div className="flex flex-col gap-2 sm:flex-row">
               <div className="min-w-0 flex-1">
                 <Label className="sr-only" htmlFor={`additional-charge-${file.id}`}>Choose additional charge</Label>
@@ -123,13 +123,14 @@ export function AdditionalChargesPanel({ file }: Props) {
             <div key={charge.id} className="rounded-md border border-slate-200 p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <p className="font-medium">{labels[charge.type]}</p>
-                {canSelect && !charge.paymentFlow?.status && <Button size="icon" variant="ghost" aria-label={`Remove ${labels[charge.type]}`} onClick={() => removeCharge(charge)}><X className="h-4 w-4" /></Button>}
+                {canSelect && charge.type !== 'DEMURRAGE' && !charge.paymentFlow?.status && <Button size="icon" variant="ghost" aria-label={`Remove ${labels[charge.type]}`} onClick={() => removeCharge(charge)}><X className="h-4 w-4" /></Button>}
                 {charge.paymentFlow?.operationsPaymentConfirmedAt && <Badge className="bg-green-100 text-green-800"><CheckCircle2 className="mr-1 h-3 w-3" />Payments Confirmed</Badge>}
               </div>
               <ShipmentChargePaymentPanel file={file} chargeType={charge.type as ShipmentChargeType} additionalCharge={charge} />
             </div>
           ))}
-          {canSelect && !charges.length && <p className="text-sm text-amber-800">Select at least one charge type, or mark this file as having no additional charges.</p>}
+          {file.transportMode === 'SEA' && file.seaFreightType === 'FCL' && !charges.some((charge) => charge.type === 'DEMURRAGE') && <p className="text-xs text-slate-500">Demurrage for FCL shipments is recorded by the Shipping Line Clerk in the Shipping Line module.</p>}
+          {canSelect && !charges.some((charge) => charge.type !== 'DEMURRAGE') && <p className="text-sm text-amber-800">Select at least one charge type, or mark this file as having no additional charges.</p>}
         </div>
       )}
     </section>
