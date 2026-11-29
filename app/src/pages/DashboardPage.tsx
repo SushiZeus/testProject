@@ -934,7 +934,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
 
     if (user.role === 'operations_manager' || user.role === 'operation_clerk') {
       actions.push({
-        label: 'Request Petty Cash',
+        label: 'Requests',
         onClick: () => navigate('petty-cash'),
         icon: DollarSign,
         color: 'bg-green-500',

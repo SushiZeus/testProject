@@ -258,6 +258,13 @@
 - Exposed Leave Management to the Operations Manager role while keeping HR history and other HR modules restricted.
 - TypeScript and Vite production build passed. Local-only update, no Netlify deployment.
 
+## 2026-11-30 · Unified Requests module
+
+- Consolidated petty cash processing, the My Request Tracker, and employee loan applications under one **Requests** navigation module with dedicated Petty Cash, Tracker, and Employee Loans tabs.
+- The combined tracker shows the user's file-linked/general petty cash requests and employee loan applications, while each request retains its existing comments, approval history, payment flow, loan repayment details, and approver actions.
+- Kept legacy petty-cash/history and loan routes working as tabs inside Requests; removed separate My Request Tracker navigation and the duplicate loan panel from the Petty Cash page.
+- TypeScript and Vite production build passed. No Netlify deployment was made.
+
 ## Earlier project history
 
 See the repository's Git commit history for prior code changes. This file records concise handoff summaries; it does not replace Git diffs or commits.

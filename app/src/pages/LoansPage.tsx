@@ -15,9 +15,10 @@ import type { AppRoute } from '@/App';
 interface LoansPageProps {
   navigate: (route: AppRoute, params?: Record<string, string>) => void;
   embedded?: boolean;
+  trackerOnly?: boolean;
 }
 
-export function LoansPage({ navigate, embedded = false }: LoansPageProps) {
+export function LoansPage({ navigate, embedded = false, trackerOnly = false }: LoansPageProps) {
   const { user: currentUser } = useAuthStore();
   const { loans, createLoan } = useLoansStore();
   const [searchTerm, setSearchTerm] = useState('');
@@ -79,10 +80,39 @@ export function LoansPage({ navigate, embedded = false }: LoansPageProps) {
   const totalBorrowed = myLoans.reduce((sum, l) => sum + l.amount, 0);
   const totalOutstanding = myLoans.reduce((sum, l) => sum + l.balance, 0);
 
+  if (trackerOnly) {
+    return (
+      <div className="space-y-3">
+        {myLoans.map((loan) => (
+          <button
+            key={loan.id}
+            type="button"
+            onClick={() => navigate('loans/:id', { id: loan.id })}
+            className="flex w-full flex-col gap-3 rounded-lg border p-4 text-left transition-colors hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+                {loan.loanNumber}
+                <Badge className={statusColors[loan.status]}>{loan.status.replace(/_/g, ' ')}</Badge>
+              </span>
+              <span className="mt-1 block truncate text-sm text-slate-600">{loan.purpose}</span>
+              <span className="mt-1 block text-xs text-slate-500">Submitted {new Date(loan.createdAt).toLocaleDateString()}</span>
+            </span>
+            <span className="shrink-0 text-left sm:text-right">
+              <span className="block font-semibold">TZS {loan.amount.toLocaleString()}</span>
+              <span className="block text-sm text-slate-500">Balance: TZS {loan.balance.toLocaleString()}</span>
+            </span>
+          </button>
+        ))}
+        {myLoans.length === 0 && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-slate-500">No employee loan requests to track yet.</p>}
+      </div>
+    );
+  }
+
   return (
     <div className={embedded ? 'p-4 space-y-6' : 'p-6 space-y-6'}>
       <div className="flex items-center justify-between">
-        <h1 className="text-3xl font-bold">Loans</h1>
+        <h1 className="text-3xl font-bold">Employee Loan Requests</h1>
         <Dialog open={showNewLoan} onOpenChange={setShowNewLoan}>
           <DialogTrigger asChild>
             <Button>

@@ -10,7 +10,7 @@ import { DeclarationPage } from '@/pages/DeclarationPage';
 import { OperationsPage } from '@/pages/OperationsPage';
 import { DeliveryPage } from '@/pages/DeliveryPage';
 import { ShippingLinePage } from '@/pages/ShippingLinePage';
-import { PettyCashPage } from '@/pages/PettyCashPage';
+import { RequestsPage } from '@/pages/RequestsPage';
 import { AccountsPage } from '@/pages/AccountsPage';
 import { TreasuryPage } from '@/pages/TreasuryPage';
 import { DriverManagementPage } from '@/pages/DriverManagementPage';
@@ -19,7 +19,6 @@ import { ReportsPage } from '@/pages/ReportsPage';
 import { FileDetailPage } from '@/pages/FileDetailPage';
 import { CommentsPage } from '@/pages/CommentsPage';
 import { ClientCommunicationsPage } from '@/pages/ClientCommunicationsPage';
-import { PettyCashHistoryPage } from '@/pages/PettyCashHistoryPage';
 import { LeaveHistoryPage } from '@/pages/LeaveHistoryPage';
 import { LeaveManagementPage } from '@/pages/LeaveManagementPage';
 import { UserManagementPage } from '@/pages/UserManagementPage';
@@ -32,7 +31,7 @@ import { DepreciationPage } from '@/pages/FixedAssets/DepreciationPage';
 import { AssignmentsPage } from '@/pages/FixedAssets/AssignmentsPage';
 import { DisposalsPage } from '@/pages/FixedAssets/DisposalsPage';
 import { ItemsPage } from '@/pages/Inventory/ItemsPage';
-import { RequestsPage } from '@/pages/Inventory/RequestsPage';
+import { RequestsPage as InventoryRequestsPage } from '@/pages/Inventory/RequestsPage';
 import { PurchaseOrdersPage } from '@/pages/Inventory/PurchaseOrdersPage';
 import { GoodsReceivedPage } from '@/pages/Inventory/GoodsReceivedPage';
 import { InventoryDashboardPage } from '@/pages/InventoryDashboardPage';
@@ -42,8 +41,6 @@ import { TrainingDashboardPage } from '@/pages/TrainingDashboardPage';
 import { PerformanceDashboardPage } from '@/pages/PerformanceDashboardPage';
 import { OutsourcingDashboardPage } from '@/pages/OutsourcingDashboardPage';
 import { QuotationsPage } from '@/pages/QuotationsPage';
-import { LoansPage } from '@/pages/LoansPage';
-import { LoanDetailPage } from '@/pages/LoanDetailPage';
 import { useAuthStore } from '@/store/authStore';
 import { syncSharedClientPayments } from '@/store/fileStore';
 import { initializeSampleData } from '@/utils/initializeSampleData';
@@ -255,9 +252,9 @@ function App() {
       case 'shipping-line':
         return <ShippingLinePage navigate={navigate} />;
       case 'petty-cash':
-        return <PettyCashPage navigate={navigate} fileId={routeParams.fileId} />;
+        return <RequestsPage navigate={navigate} fileId={routeParams.fileId} initialTab="cash" />;
       case 'petty-cash/history':
-        return <PettyCashHistoryPage navigate={navigate} />;
+        return <RequestsPage navigate={navigate} initialTab="tracker" />;
       case 'accounts':
         return <AccountsPage navigate={navigate} />;
       case 'treasury':
@@ -298,7 +295,7 @@ function App() {
       case 'inventory/items':
         return <ItemsPage navigate={navigate} />;
       case 'inventory/requests':
-        return <RequestsPage navigate={navigate} />;
+        return <InventoryRequestsPage navigate={navigate} />;
       case 'inventory/po':
         return <PurchaseOrdersPage navigate={navigate} />;
       case 'inventory/goods-received':
@@ -327,9 +324,9 @@ function App() {
       case 'quotations':
         return <QuotationsPage navigate={navigate} />;
       case 'loans':
-        return <LoansPage navigate={navigate} />;
+        return <RequestsPage navigate={navigate} initialTab="loans" />;
       case 'loans/:id':
-        return <LoanDetailPage navigate={navigate} loanId={routeParams.id} />;
+        return <RequestsPage navigate={navigate} initialTab="loans" loanId={routeParams.id} />;
       default:
         return <DashboardPage navigate={navigate} />;
     }

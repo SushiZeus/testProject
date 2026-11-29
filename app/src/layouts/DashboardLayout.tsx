@@ -119,15 +119,9 @@ const navItems: NavItem[] = [
     roles: ['shipping_line_clerk', 'operations_manager', 'administrator']
   },
   {
-    label: 'Petty Cash',
+    label: 'Requests',
     icon: DollarSign,
     href: 'petty-cash',
-    roles: ['*']
-  },
-  {
-    label: 'My Request Tracker',
-    icon: FileText,
-    href: 'petty-cash/history',
     roles: ['*']
   },
   {
@@ -289,10 +283,9 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       'operations': ['/operations'],
       'delivery': ['/delivery'],
       'shipping-line': ['/shipping-line'],
-      'petty-cash': ['/petty-cash'],
+      'petty-cash': ['/petty-cash', '/loans'],
       'accounts': ['/accounts'],
       'treasury': ['/treasury'],
-      'loans': ['/loans'],
       'leave-management': ['/leave-management'],
       'user-management': ['/user-management'],
       'reports': ['/reports'],
@@ -306,6 +299,9 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
       n.link && patterns.some(pattern => n.link?.includes(pattern))
     ).length;
   };
+
+  const isNavigationActive = (href: string | undefined) => currentRoute === href ||
+    (href === 'petty-cash' && ['petty-cash/history', 'loans', 'loans/:id'].includes(currentRoute));
 
   const handleLogout = () => {
     logout();
@@ -373,7 +369,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                           onClick={() => navigate(child.href!)}
                           className={cn(
                             'w-full flex items-center gap-3 px-4 py-2 rounded-lg transition-all duration-200 text-left text-sm',
-                            currentRoute === child.href
+                            isNavigationActive(child.href)
                               ? 'bg-orange-300 text-slate-800'
                               : 'hover:bg-white/10'
                           )}
@@ -396,7 +392,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                 onClick={() => navigate(item.href!)}
                 className={cn(
                   'w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 text-left relative',
-                  currentRoute === item.href
+                  isNavigationActive(item.href)
                     ? 'bg-orange-300 text-slate-800 border-l-4 border-orange-500'
                     : 'hover:bg-white/10 border-l-4 border-transparent'
                 )}
@@ -482,7 +478,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                           }}
                           className={cn(
                             'w-full flex items-center gap-3 px-4 py-2 rounded-lg transition-all duration-200 text-left text-sm',
-                            currentRoute === child.href
+                            isNavigationActive(child.href)
                               ? 'bg-orange-300 text-slate-800'
                               : 'hover:bg-white/10'
                           )}
@@ -508,7 +504,7 @@ export function DashboardLayout({ children, navigate, currentRoute }: DashboardL
                 }}
                 className={cn(
                   'w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 text-left relative',
-                  currentRoute === item.href
+                  isNavigationActive(item.href)
                     ? 'bg-orange-300 text-slate-800 border-l-4 border-orange-500'
                     : 'hover:bg-white/10 border-l-4 border-transparent'
                 )}

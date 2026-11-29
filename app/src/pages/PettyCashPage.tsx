@@ -43,7 +43,6 @@ import type { AppRoute } from '@/App';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { resetPettyCashData } from '@/utils/resetPettyCash';
-import { LoansPage } from '@/pages/LoansPage';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { getUserCategory } from '@/utils/userCategory';
 import { getManagedUsersSnapshot } from '@/store/userManagementStore';
@@ -903,12 +902,6 @@ export function PettyCashPage({ navigate, fileId }: PettyCashPageProps) {
       </div>
 
       {user?.role === 'cashier' && <div className="max-w-xs rounded-lg border bg-white p-4"><PaymentSourceField id="petty-cash-payment-source" value={paymentSource} onChange={setPaymentSource} /><p className="mt-2 text-xs text-slate-500">Used when you confirm a petty cash payment.</p></div>}
-
-      <details className="rounded-lg border bg-white p-4 shadow-sm">
-        <summary className="cursor-pointer select-none font-semibold text-gray-900">Employee Loans</summary>
-        <p className="mt-1 text-sm text-gray-500">Apply for an employee loan and review its approval or repayment status.</p>
-        <div className="mt-4 -mx-4 -mb-4"><LoansPage navigate={navigate} embedded /></div>
-      </details>
 
       {/* Debug Panel for Administrators */}
       {user?.role === 'administrator' && (

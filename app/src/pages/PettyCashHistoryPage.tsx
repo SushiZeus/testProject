@@ -142,14 +142,14 @@ export function PettyCashHistoryPage({ navigate }: PettyCashHistoryPageProps) {
     <div className="space-y-6">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">My Petty Cash History</h1>
+          <h1 className="text-3xl font-bold text-gray-900">My Request Tracker</h1>
           <p className="text-gray-500 mt-1">
-            View all your petty cash requests and their status
+            Track file-linked and general petty cash requests, approval stages, and discussion comments.
           </p>
         </div>
         <Button onClick={() => navigate('petty-cash')}>
           <DollarSign className="w-4 h-4 mr-2" />
-          Back to Petty Cash
+          Back to Requests
         </Button>
       </div>
 
