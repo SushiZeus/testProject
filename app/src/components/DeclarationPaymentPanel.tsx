@@ -169,7 +169,13 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         }, user.id);
         clientPaymentProofUrl = document.fileUrl;
       }
-      saveFlow({ ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl, clientPaidAt: new Date() });
+      // Keep the shipment's primary status in sync with the payment workflow.
+      // Otherwise modules that read file.status continue to show WAITING_FOR_TAX_PAYMENT
+      // even though the contact person has reported the payment.
+      saveFlow(
+        { ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl, clientPaidAt: new Date() },
+        'WAITING_FOR_DECLARANT_CONFIRMATION',
+      );
       notifyDeclarationConfirmers(`The contact person reported client ${title.toLowerCase()} payment for ${file.fileNumber}.${clientPaymentProofUrl ? ' Proof is attached.' : ''} Confirm whether the payment is reflected.`);
       setProofFile(null);
       toast.success(`${title} payment reported. It is waiting for declaration confirmation.`);

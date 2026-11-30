@@ -1,5 +1,11 @@
 # Project change log
 
+## 2026-11-30 · Tax payment confirmation status persistence
+
+- When a contact person reports client tax payment, the shipment status now changes immediately to `WAITING_FOR_DECLARANT_CONFIRMATION` while retaining the `CLIENT_PROOF_SUBMITTED` payment-flow stage for the assigned Declarant or Declaration Manager.
+- Existing local shipment records with a submitted tax payment but a stale `WAITING_FOR_TAX_PAYMENT` status are migrated on load and saved back to local storage, so the corrected status persists after refresh/restart.
+- The Declarant/Declaration Manager `TAX REFLECTED` action continues to mark tax payment confirmed and advances the shipment to the next tax/wharfage stage.
+
 ## 2026-11-29 · Delivery Order payment status cleanup
 
 - Removed the Delivery Order payment pending-confirmation status from the file status list once the payment is fully confirmed and `DELIVERY ORDER PAYMENT PAID` is active.

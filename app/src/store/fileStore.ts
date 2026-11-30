@@ -114,9 +114,22 @@ const loadState = () => {
     if (savedState) {
       const parsed = JSON.parse(savedState);
       // Convert date strings back to Date objects
-      return {
-        files: parsed.files.map((f: any) => ({
+      let migratedTaxConfirmationStatus = false;
+      const files = parsed.files.map((f: any) => {
+        const clientTaxPaymentAwaitingConfirmation =
+          !f.taxPaymentConfirmed &&
+          (f.taxPaymentFlow?.status === 'CLIENT_PROOF_SUBMITTED' ||
+            (f.taxPaymentFlow?.status === 'CLIENT_PAYMENT_PENDING' &&
+              (!!f.taxPaymentFlow.clientPaymentProofUrl || !!f.taxPaymentFlow.clientPaidAt)));
+        const hasLegacyTaxPaymentStatus = ['WAITING_FOR_TAX_PAYMENT', 'WAITING_FOR_TAX_CHARGES'].includes(f.status);
+        if (clientTaxPaymentAwaitingConfirmation && hasLegacyTaxPaymentStatus) {
+          migratedTaxConfirmationStatus = true;
+        }
+        return {
           ...f,
+          status: clientTaxPaymentAwaitingConfirmation && hasLegacyTaxPaymentStatus
+            ? 'WAITING_FOR_DECLARANT_CONFIRMATION'
+            : f.status,
           createdAt: new Date(f.createdAt),
           updatedAt: new Date(f.updatedAt),
           declarationDoneAt: f.declarationDoneAt ? new Date(f.declarationDoneAt) : undefined,
@@ -125,11 +138,17 @@ const loadState = () => {
           swissportPaidAt: f.swissportPaidAt ? new Date(f.swissportPaidAt) : undefined,
           driverAcceptedAt: f.driverAcceptedAt ? new Date(f.driverAcceptedAt) : undefined,
           cargoCollectedAt: f.cargoCollectedAt ? new Date(f.cargoCollectedAt) : undefined,
-          documents: f.documents.map((d: any) => ({
+          documents: (f.documents || []).map((d: any) => ({
             ...d,
             uploadedAt: new Date(d.uploadedAt),
           })),
-        })),
+        };
+      });
+      if (migratedTaxConfirmationStatus) {
+        localStorage.setItem('fileStore', JSON.stringify({ ...parsed, files }));
+      }
+      return {
+        files,
         clients: parsed.clients.map((c: any) => ({
           ...c,
           createdAt: new Date(c.createdAt),
