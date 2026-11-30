@@ -16,6 +16,9 @@ type ShipmentStatusFields = Pick<
   | 'status'
   | 'operationsDoneAt'
   | 'requiredPermits'
+  | 'permitInvoiceUrl'
+  | 'permitPaymentsDoneAt'
+  | 'permitPaymentFlow'
   | 'permitsDoneAt'
   | 'permitDocumentUrl'
   | 'transportMode'
@@ -191,6 +194,32 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   if (file.taxPaymentConfirmed || file.taxPaymentFlow?.status === 'PAID') addStatus('TAX_PAID');
   if (file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID') addStatus('WHARFAGE_PAID');
 
+  const permitPaymentStage = (status?: string) => {
+    if (!status || status === 'PAID') return undefined;
+    const stages: Record<string, string> = {
+      PENDING_CONTACT_PERSON: 'PENDING CONTACT PERSON',
+      CLIENT_PAYMENT_PENDING: 'WAITING FOR CLIENT PAYMENT',
+      CLIENT_PROOF_SUBMITTED: 'AWAITING PERMITS CLERK CONFIRMATION',
+      OFFICE_PENDING_OPERATIONS: 'PENDING OPERATIONS MANAGER',
+      OFFICE_PENDING_COO: 'PENDING COO',
+      OFFICE_PENDING_FINANCE: 'PENDING FINANCE MANAGER',
+      OFFICE_ON_QUEUE: 'ON FINANCE QUEUE · FINANCE MANAGER',
+      OFFICE_READY_FOR_CASHIER: 'PENDING CASHIER',
+      REJECTED: 'REJECTED · RESUBMISSION REQUIRED',
+    };
+    return stages[status] || status.replaceAll('_', ' ');
+  };
+  const permitFlows = (file.requiredPermits || [])
+    .filter((permit) => !!permit.invoiceUrl && !permit.paidAt)
+    .map((permit) => ({ name: permit.name, status: permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON' }));
+  if (!permitFlows.length && file.permitInvoiceUrl && file.status !== 'PERMIT_PAYMENTS_DONE' && file.permitPaymentFlow?.status !== 'PAID') {
+    permitFlows.push({ name: 'Permit', status: file.permitPaymentFlow?.status || 'PENDING_CONTACT_PERSON' });
+  }
+  permitFlows.forEach(({ name, status }) => {
+    const stage = permitPaymentStage(status);
+    if (stage) addStatus(`${name.toUpperCase()} PAYMENT · ${stage}`);
+  });
+
   if (file.transportMode === 'SEA') {
     if (file.taxPaymentConfirmed && !file.wharfageDocumentUrl) {
       addStatus('WAITING_FOR_WHARFAGE_CHARGES');
@@ -273,8 +302,29 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
     if (next) actions.push(`${title}: waiting for ${next}.`);
   };
 
+  const permitPaymentAction = (name: string, status?: string) => {
+    const next = status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
+      : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person client payment confirmation'
+        : status === 'CLIENT_PROOF_SUBMITTED' ? 'Permits Clerk payment reflected confirmation'
+          : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
+            : status === 'OFFICE_PENDING_COO' ? 'COO approval'
+              : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager payment decision'
+                : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager release or payment'
+                  : status === 'OFFICE_READY_FOR_CASHIER' ? 'Cashier payment confirmation'
+                    : status === 'REJECTED' ? 'request resubmission after rejection'
+                      : undefined;
+    if (next) actions.push(`${name} permit payment: waiting for ${next}.`);
+  };
+
   declarationAction('Tax', isDeclarationClientPaymentAwaitingConfirmation(file.taxPaymentFlow) ? 'CLIENT_PROOF_SUBMITTED' : file.taxPaymentFlow?.status);
   declarationAction('Wharfage', isDeclarationClientPaymentAwaitingConfirmation(file.wharfagePaymentFlow) ? 'CLIENT_PROOF_SUBMITTED' : file.wharfagePaymentFlow?.status);
+  const permitActionFlows = (file.requiredPermits || [])
+    .filter((permit) => !!permit.invoiceUrl && !permit.paidAt)
+    .map((permit) => ({ name: permit.name, status: permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON' }));
+  if (!permitActionFlows.length && file.permitInvoiceUrl && file.status !== 'PERMIT_PAYMENTS_DONE' && file.permitPaymentFlow?.status !== 'PAID') {
+    permitActionFlows.push({ name: 'Permit', status: file.permitPaymentFlow?.status || 'PENDING_CONTACT_PERSON' });
+  }
+  permitActionFlows.forEach(({ name, status }) => permitPaymentAction(name, status));
   chargeAction('Port charges', file.portChargesPaidAt || file.portChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.portChargesPayment?.status);
   if (!isSwissportChargesPaid(file)) chargeAction('Swissport charges', file.swissportChargesPayment?.status);
   (file.additionalCharges || []).forEach((charge) => chargeAction(charge.type.replaceAll('_', ' '), charge.paymentFlow?.operationsPaymentConfirmedAt ? undefined : charge.paymentFlow?.status));

@@ -32,6 +32,7 @@ export type FundingSource = 'BANK' | 'CASH';
 export type ShipmentChargePaymentStatus =
   | 'PENDING_CONTACT_PERSON'
   | 'CLIENT_PAYMENT_PENDING'
+  | 'CLIENT_PROOF_SUBMITTED'
   | 'OFFICE_PENDING_OPERATIONS'
   | 'OFFICE_PENDING_COO'
   | 'OFFICE_PENDING_FINANCE'

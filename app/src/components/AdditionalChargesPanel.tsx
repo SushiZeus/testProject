@@ -42,6 +42,8 @@ export function AdditionalChargesPanel({ file }: Props) {
   const canSelect = user?.role === 'operation_clerk' && file.assignedOperationClerkId === user.id;
   const decision = file.additionalChargesDecision;
 
+  if (user?.role === 'permits_clerk') return null;
+
   const setDecision = (value: AdditionalChargeDecision) => {
     if (!user || !canSelect) return;
     if (value === 'NO_ADDITIONAL_CHARGES' && charges.some((charge) => charge.type !== 'DEMURRAGE' && !!charge.paymentFlow?.status)) {

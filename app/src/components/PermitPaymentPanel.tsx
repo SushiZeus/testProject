@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import { useAuthStore } from '@/store/authStore';
 import { useDocumentStore } from '@/store/documentStore';
 import { useFileStore } from '@/store/fileStore';
@@ -11,6 +12,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { hasPermitWorkflow, permitsAlreadyCompleted, permitsReadyToProceed } from '@/utils/permitWorkflow';
 import type { ShipmentChargePaymentFlow, ShipmentFile, ShipmentPermitRequirement } from '@/types';
+import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { toast } from 'sonner';
 import { PaymentSourceField } from '@/components/PaymentSourceField';
 import { recordTreasuryEntry } from '@/store/treasuryStore';
@@ -28,6 +30,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
   const [proofFiles, setProofFiles] = useState<Record<string, File | null>>({});
   const [paymentSources, setPaymentSources] = useState<Record<string, FundingSource | ''>>({});
   const [paymentAmounts, setPaymentAmounts] = useState<Record<string, string>>({});
+  const [paymentComments, setPaymentComments] = useState<Record<string, string>>({});
   const [permitFiles, setPermitFiles] = useState<Record<string, File | null>>({});
   const canFinance = user?.role === 'finance_manager';
   const canCashier = user?.role === 'cashier';
@@ -39,7 +42,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
   const permitUploadAllowed = (permit: ShipmentPermitRequirement) => permit.permitAvailable === true ||
     (permit.permitAvailable === false && !!permit.invoiceUrl && paymentConfirmed(permit));
 
-  const notifyRole = (role: 'finance_manager' | 'cashier', title: string, message: string) => {
+  const notifyRole = (role: 'operations_manager' | 'coo' | 'finance_manager' | 'cashier' | 'permits_clerk', title: string, message: string) => {
     getManagedUsersSnapshot().filter((candidate) => candidate.role === role && candidate.isActive).forEach((recipient) => addNotification({
       userId: recipient.id, title, message, type: 'info', fileId: file.id, link: `/files/${file.id}`,
     }));
@@ -63,6 +66,90 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     description: `${permitName} permit payment proof for ${file.fileNumber}`,
     visibility: 'public',
   }, user!.id);
+
+  const savePermitFlow = (permitId: string | undefined, nextFlow: ShipmentChargePaymentFlow, nextStatus: ShipmentFile['status'] = file.status, paidAt?: Date) => {
+    if (!user) return;
+    if (permitId) {
+      const requiredPermits = permitRequirements.map((permit) => permit.id === permitId
+        ? { ...permit, paymentFlow: nextFlow, ...(paidAt ? { paidAt, paidBy: user.id } : {}) }
+        : permit);
+      updateFileStatus(file.id, nextStatus, user.id, { requiredPermits, ...(nextStatus === 'PERMIT_PAYMENTS_DONE' ? { permitPaymentsDoneAt: paidAt || new Date() } : {}) });
+    } else {
+      updateFileStatus(file.id, nextStatus, user.id, {
+        permitPaymentFlow: nextFlow,
+        ...(paidAt ? { permitPaymentsDoneAt: paidAt } : {}),
+      });
+    }
+  };
+
+  const selectPayer = (permitId: string | undefined, payer: 'CLIENT' | 'OFFICE') => {
+    if (!user || !isDeclarationPaymentContact(user, file, (permitId ? permits.find((item) => item.id === permitId)?.paymentFlow : file.permitPaymentFlow)?.requestedBy)) return;
+    const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
+    const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
+    const nextFlow: ShipmentChargePaymentFlow = { ...flow, payer, status: payer === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'OFFICE_PENDING_OPERATIONS' };
+    savePermitFlow(permitId, nextFlow);
+    if (payer === 'OFFICE') notifyRole('operations_manager', 'Permit payment request · Operations review', `The Contact Person selected office payment for ${permit?.name || 'Permit'} on file ${file.fileNumber}. Review the request.`);
+    toast.success(payer === 'CLIENT' ? 'Client selected. Confirm payment when it is made.' : 'Office selected. Request sent to Operations Manager.');
+  };
+
+  const reportClientPaid = async (permitId: string | undefined) => {
+    if (!user) return;
+    const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
+    const name = permit?.name || 'Permit';
+    const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
+    if (!isDeclarationPaymentContact(user, file, flow.requestedBy) || flow.status !== 'CLIENT_PAYMENT_PENDING') return;
+    const key = permitId || 'legacy';
+    try {
+      const proof = proofFiles[key] ? await uploadProof(proofFiles[key]!, name) : undefined;
+      const nextFlow: ShipmentChargePaymentFlow = { ...flow, payer: 'CLIENT', status: 'CLIENT_PROOF_SUBMITTED', clientPaidAt: new Date(), ...(proof ? { clientPaymentProofUrl: proof.fileUrl } : {}) };
+      savePermitFlow(permitId, nextFlow);
+      notifyPermitsClerk(`${name} client payment for ${file.fileNumber} was reported. Confirm the payment is reflected.`);
+      setProofFiles((current) => ({ ...current, [key]: null }));
+      toast.success('Client payment reported; waiting for Permits Clerk confirmation.');
+    } catch {
+      toast.error('Could not save the client payment proof. Try a smaller file or report again without proof.');
+    }
+  };
+
+  const confirmClientPaid = (permitId: string | undefined) => {
+    if (!user || user.role !== 'permits_clerk') return;
+    const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
+    const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
+    if (flow.status !== 'CLIENT_PROOF_SUBMITTED') return;
+    const now = new Date();
+    const nextFlow: ShipmentChargePaymentFlow = { ...flow, status: 'PAID' };
+    const paidPermits = permitRequirements.map((item) => item.id === permitId ? { ...item, paymentFlow: nextFlow, paidAt: now, paidBy: user.id } : item);
+    const allInvoicePermitsPaid = paidPermits.filter((item) => !!item.invoiceUrl).every((item) => !!item.paidAt || item.id === permitId);
+    const nextFileStatus = !permitId || allInvoicePermitsPaid ? 'PERMIT_PAYMENTS_DONE' : file.status;
+    if (permitId) updateFileStatus(file.id, nextFileStatus, user.id, { requiredPermits: paidPermits, ...(nextFileStatus === 'PERMIT_PAYMENTS_DONE' ? { permitPaymentsDoneAt: now } : {}) });
+    else updateFileStatus(file.id, nextFileStatus, user.id, { permitPaymentFlow: nextFlow, permitPaymentsDoneAt: now });
+    notifyRole('operations_manager', 'Permit client payment reflected', `Client payment for ${permit?.name || 'Permit'} on ${file.fileNumber} has been confirmed by the Permits Clerk.`);
+    toast.success('Permit payment reflected and confirmed.');
+  };
+
+  const reviewOfficeRequest = (permitId: string | undefined, stage: 'operations' | 'coo', approve: boolean) => {
+    if (!user) return;
+    const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
+    const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
+    const expectedRole = stage === 'operations' ? 'operations_manager' : 'coo';
+    if (user.role !== expectedRole) return;
+    const comment = paymentComments[permitId || 'legacy']?.trim();
+    if (!comment) return toast.error('Add a review comment before deciding.');
+    const nextFlow: ShipmentChargePaymentFlow = {
+      ...flow,
+      status: approve ? stage === 'operations' ? 'OFFICE_PENDING_COO' : 'OFFICE_PENDING_FINANCE' : 'REJECTED',
+      ...(stage === 'operations' ? { operationsComment: comment, operationsReviewedBy: user.id, operationsReviewedAt: new Date() } : { cooComment: comment, cooReviewedBy: user.id, cooReviewedAt: new Date() }),
+    };
+    savePermitFlow(permitId, nextFlow);
+    if (approve && stage === 'operations') notifyRole('coo', 'Permit payment request · COO review', `Operations Manager approved office payment for ${permit?.name || 'Permit'} on ${file.fileNumber}.`);
+    else if (approve) notifyRole('finance_manager', 'Permit payment request · Finance review', `COO approved office payment for ${permit?.name || 'Permit'} on ${file.fileNumber}.`);
+    else {
+      const recipient = flow.requestedBy || file.contactPersonId;
+      if (recipient) addNotification({ userId: recipient, title: 'Permit payment request rejected', message: `${stage === 'operations' ? 'Operations Manager' : 'COO'} rejected payment for ${permit?.name || 'Permit'} on ${file.fileNumber}: ${comment}`, type: 'warning', fileId: file.id, link: `/files/${file.id}` });
+    }
+    setPaymentComments((current) => ({ ...current, [permitId || 'legacy']: '' }));
+    toast.success(approve ? stage === 'operations' ? 'Approved; sent to COO.' : 'Approved; sent to Finance Manager.' : 'Permit payment request rejected.');
+  };
 
   const uploadIssuedPermit = async (permit: ShipmentPermitRequirement) => {
     if (!user || user.role !== 'permits_clerk') return;
@@ -132,7 +219,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
     const permitName = permit?.name || 'Permit';
     const currentFlow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {} as ShipmentChargePaymentFlow;
-    const currentStatus = currentFlow.status || (permit?.paidAt || (!permitId && file.status === 'PERMIT_PAYMENTS_DONE') ? 'PAID' : 'OFFICE_PENDING_FINANCE');
+    const currentStatus = currentFlow.status || (permit?.paidAt || (!permitId && file.status === 'PERMIT_PAYMENTS_DONE') ? 'PAID' : 'PENDING_CONTACT_PERSON');
     const canFinanceAct = canFinance && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(currentStatus);
     const canCashierPay = canCashier && currentStatus === 'OFFICE_READY_FOR_CASHIER';
     if ((action === 'queue' || action === 'cashier' || (action === 'paid' && canFinance)) && !canFinanceAct) return;
@@ -203,10 +290,24 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     const key = permitId || 'legacy';
     const permit = permitId ? permitRequirements.find((item) => item.id === permitId) : undefined;
     const paymentFlow = (flow || (permitId ? undefined : file.permitPaymentFlow) || {}) as ShipmentChargePaymentFlow;
-    const status = paymentFlow.status || (paidAt || (!permitId && file.status === 'PERMIT_PAYMENTS_DONE') ? 'PAID' : 'OFFICE_PENDING_FINANCE');
+    const status = paymentFlow.status || (paidAt || (!permitId && file.status === 'PERMIT_PAYMENTS_DONE') ? 'PAID' : 'PENDING_CONTACT_PERSON');
     const paid = status === 'PAID' || !!paidAt;
+    const isAssignedPermitClerk = user?.role === 'permits_clerk' && (file.assignedPermitsClerkId === user.id || paymentFlow.requestedBy === user.id);
+    const isContact = isDeclarationPaymentContact(user, file, paymentFlow.requestedBy);
     const financeCanDecide = canFinance && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(status);
     const cashierCanPay = canCashier && status === 'OFFICE_READY_FOR_CASHIER';
+    const commentKey = permitId || 'legacy';
+    const badgeText: Record<string, string> = {
+      PENDING_CONTACT_PERSON: 'PENDING · CONTACT PERSON',
+      CLIENT_PAYMENT_PENDING: 'WAITING FOR CLIENT PAYMENT',
+      CLIENT_PROOF_SUBMITTED: 'CLIENT PAID · PERMITS CLERK CONFIRMATION',
+      OFFICE_PENDING_OPERATIONS: 'PENDING · OPERATIONS MANAGER',
+      OFFICE_PENDING_COO: 'PENDING · COO',
+      OFFICE_PENDING_FINANCE: 'PENDING · FINANCE MANAGER',
+      OFFICE_ON_QUEUE: 'QUEUED · FINANCE MANAGER',
+      OFFICE_READY_FOR_CASHIER: 'APPROVED FOR CASHIER',
+      REJECTED: 'REQUEST REJECTED',
+    };
     const proofLinks = [
       paymentFlow.financePaymentProofUrl || (permitId ? file.requiredPermits?.find((item) => item.id === permitId)?.paymentProofUrl : file.permitPaymentProofUrl),
       paymentFlow.cashierPaymentProofUrl,
@@ -215,9 +316,19 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
       <div key={key} className={`space-y-3 rounded-md border p-3 ${paid ? 'border-green-200 bg-green-50' : status === 'OFFICE_ON_QUEUE' ? 'border-amber-200 bg-amber-50' : 'bg-white'}`}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2"><FileText className="h-4 w-4 shrink-0 text-blue-700" /><span className="text-sm font-medium">{name} invoice</span><a href={invoiceUrl} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">View invoice</a></div>
-          <Badge className={paid ? 'bg-green-100 text-green-800' : status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-700'}>{paid ? 'PAID' : status === 'OFFICE_ON_QUEUE' ? 'QUEUED · FINANCE MANAGER ACTION REQUIRED' : status === 'OFFICE_READY_FOR_CASHIER' ? 'APPROVED FOR CASHIER' : 'PENDING FINANCE MANAGER'}</Badge>
+          <Badge className={paid ? 'bg-green-100 text-green-800' : status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-700'}>{paid ? 'PAID' : badgeText[status] || status.replaceAll('_', ' ')}</Badge>
         </div>
         {!!proofLinks.length && <div className="flex flex-wrap gap-2">{proofLinks.map((url, index) => <a key={`${url}-${index}`} href={url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 items-center gap-2 rounded border border-emerald-200 bg-white px-3 py-2 text-sm font-medium text-emerald-800"><Receipt className="h-4 w-4" />View {index === 0 ? 'payment proof' : 'additional proof'}</a>)}</div>}
+        {status === 'PENDING_CONTACT_PERSON' && isContact && <div className="space-y-2 border-t pt-3"><p className="text-sm">Choose who will pay this permit invoice.</p><div className="flex flex-wrap gap-2"><Button size="sm" variant={paymentFlow.payer === 'CLIENT' ? 'default' : 'outline'} onClick={() => selectPayer(permitId, 'CLIENT')}>Client pays</Button><Button size="sm" variant={paymentFlow.payer === 'OFFICE' ? 'default' : 'outline'} onClick={() => selectPayer(permitId, 'OFFICE')}>Office pays</Button></div></div>}
+        {status === 'PENDING_CONTACT_PERSON' && !isContact && <p className="text-sm text-slate-600">Waiting for the Contact Person to choose who pays.</p>}
+        {status === 'CLIENT_PAYMENT_PENDING' && isContact && <div className="space-y-2 border-t pt-3"><Label>Optional client payment proof (PDF or photo)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFiles((current) => ({ ...current, [commentKey]: event.target.files?.[0] || null }))} /><Button size="sm" onClick={() => void reportClientPaid(permitId)}>Report client payment paid</Button></div>}
+        {status === 'CLIENT_PAYMENT_PENDING' && !isContact && <p className="text-sm text-slate-600">Client payment is pending. The Contact Person will report when payment is made.</p>}
+        {status === 'CLIENT_PROOF_SUBMITTED' && isAssignedPermitClerk && <div className="space-y-2 border-t pt-3"><p className="text-sm text-slate-700">The Contact Person reported payment. Confirm it is reflected before continuing the permit workflow.</p><Button size="sm" className="bg-green-600 text-white hover:bg-green-700" onClick={() => confirmClientPaid(permitId)}><CheckCircle className="mr-2 h-4 w-4" />PAYMENT REFLECTED</Button></div>}
+        {status === 'OFFICE_PENDING_OPERATIONS' && user?.role === 'operations_manager' && <div className="space-y-2 border-t pt-3"><Label>Operations Manager review comment</Label><Textarea value={paymentComments[commentKey] || ''} onChange={(event) => setPaymentComments((current) => ({ ...current, [commentKey]: event.target.value }))} placeholder="Add review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => reviewOfficeRequest(permitId, 'operations', true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => reviewOfficeRequest(permitId, 'operations', false)}>Reject</Button></div></div>}
+        {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && <div className="space-y-2 border-t pt-3"><Label>COO review comment</Label><Textarea value={paymentComments[commentKey] || ''} onChange={(event) => setPaymentComments((current) => ({ ...current, [commentKey]: event.target.value }))} placeholder="Add review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => reviewOfficeRequest(permitId, 'coo', true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => reviewOfficeRequest(permitId, 'coo', false)}>Reject</Button></div></div>}
+        {status === 'OFFICE_PENDING_OPERATIONS' && user?.role !== 'operations_manager' && <p className="text-sm text-slate-600">Office payment request is waiting for Operations Manager approval.</p>}
+        {status === 'OFFICE_PENDING_COO' && user?.role !== 'coo' && <p className="text-sm text-slate-600">Office payment request is waiting for COO approval.</p>}
+        {status === 'OFFICE_PENDING_FINANCE' && !canFinance && !canCashier && <p className="text-sm text-slate-600">Office payment request is waiting for Finance Manager payment processing.</p>}
         {permit && user?.role === 'permits_clerk' && (
           <div className="space-y-2 border-t pt-3">
             {permit.permitUrl && <a href={permit.permitUrl} target="_blank" rel="noreferrer" className="text-sm text-blue-700 underline">View uploaded {permit.name} permit</a>}
@@ -237,7 +348,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
 
   return (
     <Card className="border-blue-200">
-      <CardHeader><CardTitle>Permit Payments &amp; Documents</CardTitle><CardDescription>Finance Manager can queue, pay, or release permit invoices to Cashier. The Permits Clerk can select Proceed after payment is confirmed for invoiced permits; uploading those permits is optional. Available permits still need upload and approval.</CardDescription></CardHeader>
+      <CardHeader><CardTitle>Permit Payments &amp; Documents</CardTitle><CardDescription>Permit requests go to the Contact Person first. Office-paid requests require Operations Manager and COO approval before Finance Manager or Cashier payment. Client payments are reported by the Contact Person and reflected by the Permits Clerk. Permit upload remains optional after payment is confirmed.</CardDescription></CardHeader>
       <CardContent className="space-y-3">
         {permits.map((permit) => renderInvoice(permit.id, permit.name, permit.invoiceUrl!, permit.paymentFlow, permit.paidAt))}
         {hasLegacyInvoice && renderInvoice(undefined, 'Permit', file.permitInvoiceUrl!, file.permitPaymentFlow)}

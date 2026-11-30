@@ -1066,46 +1066,43 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           createdAt: file.updatedAt,
         });
       }
-      if (user.role === 'finance_manager' || user.role === 'cashier') {
-        (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
-          const status = permit.paymentFlow?.status || 'OFFICE_PENDING_FINANCE';
-          const assigned = user.role === 'finance_manager'
-            ? ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(status)
-            : ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(status);
-          if (!assigned) return;
-          tasks.push({
-            id: `permit-payment-${file.id}-${permit.id}`,
-            title: `Permit payment · ${file.fileNumber}`,
-            fileId: file.id,
-            fileNumber: file.fileNumber,
-            description: status === 'OFFICE_ON_QUEUE' && user.role === 'cashier' ? `${permit.name} · Queued; Finance Manager release required`
-              : status === 'OFFICE_READY_FOR_CASHIER' ? `${permit.name} · Confirm payment done`
-                : `${permit.name} invoice · Finance payment decision`,
-            status: status.replace(/_/g, ' '),
-            route: 'files/:id',
-            createdAt: permit.invoiceUploadedAt || file.updatedAt,
-          });
+      const addPermitPaymentTask = (id: string, name: string, status: string, createdAt: Date, requestedBy?: string) => {
+        const assignedContact = isDeclarationPaymentContact(user, file, requestedBy);
+        const stage =
+          (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(status)) ||
+          (user.role === 'permits_clerk' && (file.assignedPermitsClerkId === user.id || requestedBy === user.id) && status === 'CLIENT_PROOF_SUBMITTED') ||
+          (user.role === 'operations_manager' && status === 'OFFICE_PENDING_OPERATIONS') ||
+          (user.role === 'coo' && status === 'OFFICE_PENDING_COO') ||
+          (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(status)) ||
+          (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(status));
+        if (!stage) return;
+        tasks.push({
+          id: `permit-payment-${file.id}-${id}`,
+          title: `Permit payment · ${file.fileNumber}`,
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          description: status === 'PENDING_CONTACT_PERSON' ? `${name} · Contact Person selects who pays`
+            : status === 'CLIENT_PAYMENT_PENDING' ? `${name} · Contact Person reports client payment`
+              : status === 'CLIENT_PROOF_SUBMITTED' ? `${name} · Permits Clerk confirms payment is reflected`
+                : status === 'OFFICE_PENDING_OPERATIONS' ? `${name} · Operations Manager review`
+                  : status === 'OFFICE_PENDING_COO' ? `${name} · COO review`
+                    : status === 'OFFICE_ON_QUEUE' && user.role === 'cashier' ? `${name} · Queued; Finance Manager release required`
+                      : status === 'OFFICE_READY_FOR_CASHIER' ? `${name} · Cashier confirms payment`
+                        : `${name} · Finance Manager payment decision`,
+          status: status.replace(/_/g, ' '),
+          route: 'files/:id',
+          createdAt,
         });
+      };
 
-        // Older files store a single permit invoice directly on the shipment record.
-        const legacyStatus = file.permitPaymentFlow?.status || 'OFFICE_PENDING_FINANCE';
-        const legacyAssigned = user.role === 'finance_manager'
-          ? ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(legacyStatus)
-          : ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(legacyStatus);
-        if (!(file.requiredPermits || []).some((permit) => permit.invoiceUrl) && file.permitInvoiceUrl && file.status === 'WAITING_FOR_PERMIT_PAYMENTS' && legacyAssigned) {
-          tasks.push({
-            id: `permit-payment-${file.id}-legacy`,
-            title: `Permit payment · ${file.fileNumber}`,
-            fileId: file.id,
-            fileNumber: file.fileNumber,
-            description: legacyStatus === 'OFFICE_ON_QUEUE' && user.role === 'cashier' ? 'Permit invoice · Queued; Finance Manager release required'
-              : legacyStatus === 'OFFICE_READY_FOR_CASHIER' ? 'Permit invoice · Confirm payment done'
-                : 'Permit invoice · Finance payment decision',
-            status: legacyStatus.replace(/_/g, ' '),
-            route: 'files/:id',
-            createdAt: file.updatedAt,
-          });
-        }
+      (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
+        addPermitPaymentTask(permit.id, permit.name, permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON', permit.invoiceUploadedAt || file.updatedAt, permit.paymentFlow?.requestedBy);
+      });
+
+      // Older files store a single permit invoice directly on the shipment record.
+      const legacyStatus = file.permitPaymentFlow?.status || (file.permitPaymentsDoneAt || file.status === 'PERMIT_PAYMENTS_DONE' ? 'PAID' : 'PENDING_CONTACT_PERSON');
+      if (!(file.requiredPermits || []).some((permit) => permit.invoiceUrl) && file.permitInvoiceUrl && file.status !== 'PERMIT_PAYMENTS_DONE' && legacyStatus !== 'PAID') {
+        addPermitPaymentTask('legacy', 'Permit', legacyStatus, file.updatedAt, file.permitPaymentFlow?.requestedBy);
       }
 
       declarationStages.filter(({ label }) => label !== 'Wharfage' || file.transportMode === 'SEA').forEach(({ label, flowKey }) => {

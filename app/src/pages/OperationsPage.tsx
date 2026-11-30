@@ -477,29 +477,28 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       return;
     }
 
-    // Update file status to WAITING_FOR_PERMIT_PAYMENTS
+    const requestedAt = new Date();
     updateFileStatus(
       selectedFile.id,
       'WAITING_FOR_PERMIT_PAYMENTS',
       user.id,
       {
         permitInvoiceUrl: URL.createObjectURL(permitForm.invoiceFile),
+        permitPaymentFlow: { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON' },
         assignedPermitsClerkId: user.id,
       }
     );
 
-    // Put the permit invoice in both Finance and Cashier notification queues.
-    getManagedUsersSnapshot().filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
-      .forEach((candidate) => addNotification({
-        userId: candidate.id,
-        title: 'Permit Payment Required',
-        message: `Permit invoice uploaded for file ${selectedFile.fileNumber}`,
-        type: 'info',
-        fileId: selectedFile.id,
-        link: `/files/${selectedFile.id}`,
-      }));
+    getDeclarationPaymentContactIds(selectedFile, user.id).forEach((contactId) => addNotification({
+      userId: contactId,
+      title: 'Permit payment · payer selection required',
+      message: `Select whether the office or client will pay the permit invoice for ${selectedFile.fileNumber}.`,
+      type: 'warning',
+      fileId: selectedFile.id,
+      link: `/files/${selectedFile.id}`,
+    }));
 
-    toast.success('Permit invoice uploaded - Waiting for payment');
+    toast.success('Permit invoice uploaded — waiting for the Contact Person to select the payer');
     setPermitInvoiceDialogOpen(false);
     setPermitForm({ invoiceFile: null, documentFile: null });
     setSelectedFile(null);
@@ -913,8 +912,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       toast.error('Could not save the permit invoice. Please try again.');
       return;
     }
+    const requestedAt = new Date();
     const requiredPermits = (file.requiredPermits || []).map((permit) => permit.id === permitId
-      ? { ...permit, invoiceUrl: uploadedDocument.fileUrl, invoiceDocumentId: uploadedDocument.id, invoiceUploadedAt: new Date(), paidAt: undefined, paidBy: undefined }
+      ? { ...permit, invoiceUrl: uploadedDocument.fileUrl, invoiceDocumentId: uploadedDocument.id, invoiceUploadedAt: requestedAt, paidAt: undefined, paidBy: undefined, paymentFlow: { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON' as const } }
       : permit);
     addDocument(file.id, {
       id: uploadedDocument.id,
@@ -930,15 +930,14 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       permitsDoneAt: undefined,
       assignedPermitsClerkId: user.id,
     });
-    getManagedUsersSnapshot().filter((candidate) => candidate.isActive && ['finance_manager', 'cashier'].includes(candidate.role))
-      .forEach((candidate) => addNotification({
-        userId: candidate.id,
-        title: 'Permit Payment Required',
-        message: `${selectedPermit.name} invoice is awaiting payment confirmation for file ${file.fileNumber}`,
-        type: 'info',
-        fileId: file.id,
-        link: `/files/${file.id}`,
-      }));
+    getDeclarationPaymentContactIds(file, user.id).forEach((contactId) => addNotification({
+      userId: contactId,
+      title: 'Permit payment · payer selection required',
+      message: `Select whether the office or client will pay the ${selectedPermit.name} permit invoice for ${file.fileNumber}.`,
+      type: 'warning',
+      fileId: file.id,
+      link: `/files/${file.id}`,
+    }));
     toast.success(`Invoice uploaded for ${requiredPermits.find((permit) => permit.id === permitId)?.name}`);
   };
 
@@ -1791,7 +1790,18 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                           View/download invoice
                                         </a>
                                       )}
-                                      {permit.invoiceUrl && !isPermitPaymentConfirmed(permit) && <Badge className={permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-700'}>{permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'Queued · Finance Manager action' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'Approved for Cashier' : 'Waiting for Finance Manager'}</Badge>}
+                                      {permit.invoiceUrl && !isPermitPaymentConfirmed(permit) && <Badge className={permit.paymentFlow?.status === 'OFFICE_ON_QUEUE' ? 'bg-amber-100 text-amber-800' : permit.paymentFlow?.status === 'OFFICE_READY_FOR_CASHIER' ? 'bg-blue-100 text-blue-800' : 'bg-amber-100 text-amber-700'}>{({
+                                        PENDING_CONTACT_PERSON: 'Waiting for Contact Person payer selection',
+                                        CLIENT_PAYMENT_PENDING: 'Waiting for client payment',
+                                        CLIENT_PROOF_SUBMITTED: 'Awaiting Permits Clerk payment confirmation',
+                                        OFFICE_PENDING_OPERATIONS: 'Waiting for Operations Manager',
+                                        OFFICE_PENDING_COO: 'Waiting for COO',
+                                        OFFICE_PENDING_FINANCE: 'Waiting for Finance Manager',
+                                        OFFICE_ON_QUEUE: 'Queued · Finance Manager action',
+                                        OFFICE_READY_FOR_CASHIER: 'Approved for Cashier',
+                                        PAID: 'Payment confirmed',
+                                        REJECTED: 'Rejected · resubmission required',
+                                      } as Record<string, string>)[permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON']}</Badge>}
                                       {permit.invoiceUrl && isPermitPaymentConfirmed(permit) && <Badge className="bg-green-100 text-green-700">✓ Payment confirmed · Permit upload optional</Badge>}
                                       {permit.permitAvailable === false && isPermitPaymentConfirmed(permit) && !permit.permitUrl && (
                                         <Input
@@ -1862,7 +1872,18 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
                                   {/* Waiting for Permit Payment Status */}
                                   {file.status === 'WAITING_FOR_PERMIT_PAYMENTS' && (
                                     <Badge variant="secondary" className="bg-amber-100 text-amber-700 text-xs">
-                                      Waiting for Finance to Confirm Payment
+                                      {{
+                                        PENDING_CONTACT_PERSON: 'Waiting for Contact Person payer selection',
+                                        CLIENT_PAYMENT_PENDING: 'Waiting for client payment',
+                                        CLIENT_PROOF_SUBMITTED: 'Awaiting Permits Clerk payment confirmation',
+                                        OFFICE_PENDING_OPERATIONS: 'Waiting for Operations Manager',
+                                        OFFICE_PENDING_COO: 'Waiting for COO',
+                                        OFFICE_PENDING_FINANCE: 'Waiting for Finance Manager',
+                                        OFFICE_ON_QUEUE: 'Queued · Finance Manager action',
+                                        OFFICE_READY_FOR_CASHIER: 'Approved for Cashier',
+                                        PAID: 'Payment confirmed',
+                                        REJECTED: 'Rejected · resubmission required',
+                                      }[file.permitPaymentFlow?.status || 'PENDING_CONTACT_PERSON']}
                                     </Badge>
                                   )}
 
