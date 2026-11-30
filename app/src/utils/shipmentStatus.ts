@@ -5,6 +5,7 @@ const shipmentStatusLabels: Record<string, string> = {
   DECLARATION_DONE: 'Declaration Completed',
   OPERATIONS_DONE: 'Operations Completed',
   PERMITS_DONE: 'Permits Complete',
+  WAITING_FOR_DECLARANT_CONFIRMATION: 'Awaiting confirmation by Declarant',
 };
 
 export const formatShipmentStatus = (status: string) =>
@@ -54,8 +55,18 @@ export const hasSwissportChargesRequest = (file: Pick<ShipmentFile, 'swissportCh
 export const isSwissportChargesPaid = (file: Pick<ShipmentFile, 'swissportChargesPaidAt' | 'swissportChargesPayment'>) =>
   !!file.swissportChargesPaidAt || !!file.swissportChargesPayment?.operationsPaymentConfirmedAt;
 
+export const isDeclarationClientPaymentAwaitingConfirmation = (flow?: ShipmentFile['taxPaymentFlow'] | ShipmentFile['wharfagePaymentFlow']) =>
+  flow?.status === 'CLIENT_PROOF_SUBMITTED' ||
+  (flow?.status === 'CLIENT_PAYMENT_PENDING' && (!!flow.clientPaymentProofUrl || !!flow.clientPaidAt));
+
 /** Returns the highest-priority outstanding clearance milestone for display. */
 export function getShipmentDisplayStatus(file: ShipmentStatusFields): FileStatus {
+  if (file.taxDocumentUrl && !file.taxPaymentConfirmed && isDeclarationClientPaymentAwaitingConfirmation(file.taxPaymentFlow)) {
+    return 'WAITING_FOR_DECLARANT_CONFIRMATION';
+  }
+  if (file.transportMode === 'SEA' && file.wharfageDocumentUrl && !file.wharfagePaymentConfirmed && isDeclarationClientPaymentAwaitingConfirmation(file.wharfagePaymentFlow)) {
+    return 'WAITING_FOR_DECLARANT_CONFIRMATION';
+  }
   const permitsCompleted = !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.status === 'OPERATIONS_DONE';
   if (file.requiredPermits?.length && !permitsCompleted) return 'WAITING_FOR_PERMITS';
   if (file.transportMode === 'SEA' && hasPortChargesRequest(file) && !file.portChargesPaidAt && file.status !== 'PORT_CHARGES_PAID' && file.status !== 'OPERATIONS_DONE') {
@@ -83,18 +94,21 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   const normalizeStatus = (status: string) => statusAliases[status] || status;
   const statuses = new Set<string>();
   const addStatus = (status: string) => statuses.add(normalizeStatus(status));
+  const taxAwaitingConfirmation = !!file.taxDocumentUrl && !file.taxPaymentConfirmed && isDeclarationClientPaymentAwaitingConfirmation(file.taxPaymentFlow);
+  const wharfageAwaitingConfirmation = file.transportMode === 'SEA' && !!file.wharfageDocumentUrl && !file.wharfagePaymentConfirmed && isDeclarationClientPaymentAwaitingConfirmation(file.wharfagePaymentFlow);
+  const mainStatus = taxAwaitingConfirmation || wharfageAwaitingConfirmation ? 'WAITING_FOR_DECLARANT_CONFIRMATION' : file.status;
   const airSeaOnlyStatuses = new Set([
     'WAITING_FOR_DELIVERY_ORDER', 'PROCESSING_DELIVERY_ORDER', 'WAITING_FOR_DO_PAYMENT',
     'DELIVERY_ORDER_PAYMENTS_DONE', 'WAITING_FOR_DELIVERY_ORDER_SUBMISSION',
     'DELIVERY_ORDER_SUBMITTED', 'DELIVERY_ORDER_READY', 'DELIVERY_ORDER_COLLECTED',
   ]);
-  addStatus(file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !isSwissportChargesPaid(file) && normalizeStatus(file.status) === 'SWISSPORT_CHARGES_PAID'
+  addStatus(file.transportMode === 'AIR' && hasSwissportChargesRequest(file) && !isSwissportChargesPaid(file) && normalizeStatus(mainStatus) === 'SWISSPORT_CHARGES_PAID'
     ? 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
-    : file.transportMode === 'AIR' && isSwissportChargesPaid(file) && normalizeStatus(file.status) === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
+    : file.transportMode === 'AIR' && isSwissportChargesPaid(file) && normalizeStatus(mainStatus) === 'WAITING_FOR_SWISSPORT_CHARGES_PAYMENT'
     ? 'SWISSPORT_CHARGES_PAID'
-    : file.transportMode === 'AIR' && airSeaOnlyStatuses.has(file.status)
+    : file.transportMode === 'AIR' && airSeaOnlyStatuses.has(mainStatus)
       ? file.releaseOrderUrl ? 'RELEASE_ORDER_RECEIVED' : 'WAITING_FOR_RELEASE_ORDER'
-      : file.status);
+      : mainStatus);
   const operationsStatuses = new Set([
     'READY_FOR_OPERATIONS',
     'WAITING_FOR_PERMIT',
@@ -139,7 +153,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     if (status === 'PENDING_DECLARATION_MANAGER') return 'PENDING DECLARATION MANAGER';
     if (status === 'PENDING_CONTACT_PERSON') return file.transportMode === 'AIR' ? 'PENDING DOCUMENTATION OFFICER' : 'PENDING ASSIGNED DECLARANT';
     if (status === 'CLIENT_PAYMENT_PENDING') return 'WAITING FOR CLIENT PAYMENT';
-    if (status === 'CLIENT_PROOF_SUBMITTED') return 'PENDING · PAYMENTS REFLECTED';
+    if (status === 'CLIENT_PROOF_SUBMITTED') return 'AWAITING DECLARANT CONFIRMATION';
     if (status === 'OFFICE_PENDING_COO') return 'PENDING COO';
     if (status === 'OFFICE_PENDING_FINANCE') return 'PENDING FINANCE MANAGER';
     if (status === 'OFFICE_ON_QUEUE') return 'ON PAYMENT QUEUE · FINANCE MANAGER';
@@ -168,22 +182,24 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     if (stage) addStatus(`${title} · ${stage}`);
   };
 
-  if (file.taxDocumentUrl && !file.taxPaymentConfirmed) {
+  if (file.taxDocumentUrl && !file.taxPaymentConfirmed && !taxAwaitingConfirmation) {
     addStatus('WAITING_FOR_TAX_PAYMENT');
     const stage = declarationPaymentStage(file.taxPaymentFlow?.status);
     if (stage) addStatus(`TAX · ${stage}`);
   }
+  if (taxAwaitingConfirmation) addStatus('TAX · AWAITING DECLARANT CONFIRMATION');
   if (file.taxPaymentConfirmed || file.taxPaymentFlow?.status === 'PAID') addStatus('TAX_PAID');
   if (file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID') addStatus('WHARFAGE_PAID');
 
   if (file.transportMode === 'SEA') {
     if (file.taxPaymentConfirmed && !file.wharfageDocumentUrl) {
       addStatus('WAITING_FOR_WHARFAGE_CHARGES');
-    } else if (file.wharfageDocumentUrl && !file.wharfagePaymentConfirmed) {
+    } else if (file.wharfageDocumentUrl && !file.wharfagePaymentConfirmed && !wharfageAwaitingConfirmation) {
       addStatus('WAITING_FOR_WHARFAGE_PAYMENT');
       const stage = declarationPaymentStage(file.wharfagePaymentFlow?.status);
       if (stage) addStatus(`WHARFAGE · ${stage}`);
     }
+    if (wharfageAwaitingConfirmation) addStatus('WHARFAGE · AWAITING DECLARANT CONFIRMATION');
   }
 
   const permitsCompleted = !!file.permitsDoneAt || file.status === 'PERMITS_DONE' || file.status === 'OPERATIONS_DONE';
@@ -235,7 +251,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
       : status === 'PENDING_CONTACT_PERSON' ? (file.transportMode === 'AIR' ? 'Documentation Officer payer selection' : 'Assigned Declarant payer selection')
         : status === 'REJECTED' ? 'work owner resubmission after rejection'
         : status === 'CLIENT_PAYMENT_PENDING' ? 'contact person payment confirmation (proof optional)'
-          : status === 'CLIENT_PROOF_SUBMITTED' ? 'Declaration Department Payments Reflected confirmation'
+          : status === 'CLIENT_PROOF_SUBMITTED' ? 'Declarant or Declaration Manager payment confirmation'
             : status === 'OFFICE_PENDING_COO' ? 'COO approval'
               : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager payment decision'
                 : status === 'OFFICE_ON_QUEUE' ? 'Finance Manager release or payment'
@@ -257,8 +273,8 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
     if (next) actions.push(`${title}: waiting for ${next}.`);
   };
 
-  declarationAction('Tax', file.taxPaymentFlow?.status);
-  declarationAction('Wharfage', file.wharfagePaymentFlow?.status);
+  declarationAction('Tax', isDeclarationClientPaymentAwaitingConfirmation(file.taxPaymentFlow) ? 'CLIENT_PROOF_SUBMITTED' : file.taxPaymentFlow?.status);
+  declarationAction('Wharfage', isDeclarationClientPaymentAwaitingConfirmation(file.wharfagePaymentFlow) ? 'CLIENT_PROOF_SUBMITTED' : file.wharfagePaymentFlow?.status);
   chargeAction('Port charges', file.portChargesPaidAt || file.portChargesPayment?.operationsPaymentConfirmedAt ? undefined : file.portChargesPayment?.status);
   if (!isSwissportChargesPaid(file)) chargeAction('Swissport charges', file.swissportChargesPayment?.status);
   (file.additionalCharges || []).forEach((charge) => chargeAction(charge.type.replaceAll('_', ' '), charge.paymentFlow?.operationsPaymentConfirmedAt ? undefined : charge.paymentFlow?.status));

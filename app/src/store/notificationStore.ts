@@ -512,17 +512,8 @@ export const useNotificationStore = (): NotificationState => {
           break;
 
         case 'WAITING_FOR_TAX_PAYMENT':
-          // Notify finance manager
-          getUsersByRole('finance_manager').forEach(manager => {
-            addNotificationWithToast({
-              userId: manager.id,
-              title: '💰 Tax Payment Required',
-              message: `File ${file.fileNumber} is waiting for tax payment`,
-              type: 'warning',
-              fileId: file.id,
-              link: '/petty-cash',
-            });
-          });
+          // Declaration payment steps notify their assigned actors directly from
+          // DeclarationPaymentPanel. Do not send every tax-stage change to Finance.
           break;
 
         case 'TAXES_PAID':

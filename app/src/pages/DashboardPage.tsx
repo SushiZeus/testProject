@@ -24,7 +24,7 @@ import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
 import { statusColors } from '@/utils/statusColors';
-import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest } from '@/utils/shipmentStatus';
+import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatuses, hasPortChargesRequest, hasSwissportChargesRequest, isDeclarationClientPaymentAwaitingConfirmation } from '@/utils/shipmentStatus';
 import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
@@ -1079,26 +1079,27 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       declarationStages.filter(({ label }) => label !== 'Wharfage' || file.transportMode === 'SEA').forEach(({ label, flowKey }) => {
         const flow = file[flowKey];
         if (!flow?.status) return;
+        const flowStatus = isDeclarationClientPaymentAwaitingConfirmation(flow) ? 'CLIENT_PROOF_SUBMITTED' : flow.status;
         const isOwner = flow.requestedBy === user.id;
         const isAssignedDeclarant = user.role === 'declarant' && (
           file.assignedDeclarantId === user.id || file.declarationWorkStartedBy === user.id
         );
         const assignedContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
         const roleStage =
-          (user.role === 'declaration_manager' && ['PENDING_DECLARATION_MANAGER', 'CLIENT_PROOF_SUBMITTED'].includes(flow.status)) ||
-          (['documentation_officer', 'declarant', 'contact_person'].includes(user.role) && assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flow.status)) ||
-          ((isOwner || isAssignedDeclarant) && flow.status === 'CLIENT_PROOF_SUBMITTED') ||
-          (user.role === 'coo' && flow.status === 'OFFICE_PENDING_COO') ||
-          (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flow.status)) ||
-          (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(flow.status));
+          (user.role === 'declaration_manager' && ['PENDING_DECLARATION_MANAGER', 'CLIENT_PROOF_SUBMITTED'].includes(flowStatus)) ||
+          (['documentation_officer', 'declarant', 'contact_person'].includes(user.role) && assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(flowStatus)) ||
+          (user.role === 'declarant' && (isOwner || isAssignedDeclarant) && flowStatus === 'CLIENT_PROOF_SUBMITTED') ||
+          (user.role === 'coo' && flowStatus === 'OFFICE_PENDING_COO') ||
+          (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(flowStatus)) ||
+          (user.role === 'cashier' && ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER'].includes(flowStatus));
         if (!roleStage) return;
-        const action = flow.status === 'PENDING_CONTACT_PERSON' ? 'Select payer'
-          : flow.status === 'CLIENT_PAYMENT_PENDING' ? 'Confirm client payment; proof is optional'
-            : flow.status === 'CLIENT_PROOF_SUBMITTED' ? 'Payments Reflected · declaration confirmation'
-              : flow.status === 'PENDING_DECLARATION_MANAGER' ? 'Review declaration request'
-                : flow.status === 'OFFICE_PENDING_COO' ? 'Review office payment'
-              : flow.status === 'OFFICE_PENDING_FINANCE' ? 'Queue, pay, or approve for Cashier'
-                : flow.status === 'OFFICE_ON_QUEUE' ? (user.role === 'cashier' ? 'Queued · waiting for Finance release' : 'Queued · Finance can pay or approve for Cashier')
+        const action = flowStatus === 'PENDING_CONTACT_PERSON' ? 'Select payer'
+          : flowStatus === 'CLIENT_PAYMENT_PENDING' ? 'Client payment is pending; contact person can report paid'
+            : flowStatus === 'CLIENT_PROOF_SUBMITTED' ? `Confirm ${label.toLowerCase()} paid (proof is attached or payment was reported)`
+              : flowStatus === 'PENDING_DECLARATION_MANAGER' ? 'Review declaration request'
+                : flowStatus === 'OFFICE_PENDING_COO' ? 'Review office payment'
+              : flowStatus === 'OFFICE_PENDING_FINANCE' ? 'Queue, pay, or approve for Cashier'
+                : flowStatus === 'OFFICE_ON_QUEUE' ? (user.role === 'cashier' ? 'Queued · waiting for Finance release' : 'Queued · Finance can pay or approve for Cashier')
                   : 'Confirm payment done';
         tasks.push({
           id: `${flowKey}-${file.id}`,
@@ -1106,7 +1107,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           fileId: file.id,
           fileNumber: file.fileNumber,
           description: action,
-          status: flow.status.replace(/_/g, ' '),
+          status: flowStatus === 'CLIENT_PROOF_SUBMITTED' ? 'AWAITING DECLARANT CONFIRMATION' : flowStatus.replace(/_/g, ' '),
           route: 'files/:id',
           createdAt: flow.requestedAt || file.updatedAt,
         });

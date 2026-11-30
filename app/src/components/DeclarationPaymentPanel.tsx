@@ -11,6 +11,7 @@ import { useNotificationStore } from '@/store/notificationStore';
 import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import type { DeclarationPaymentFlow, ShipmentFile, UserRole } from '@/types';
 import { getDeclarationPaymentContactIds, isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
+import { isDeclarationClientPaymentAwaitingConfirmation } from '@/utils/shipmentStatus';
 import { toast } from 'sonner';
 import { PaymentSourceField } from '@/components/PaymentSourceField';
 import { recordTreasuryEntry } from '@/store/treasuryStore';
@@ -54,7 +55,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
   // while newly assigned files use contactPersonId. If no contact is assigned,
   // match the notification fallback and allow a signed-in contact to respond.
   const isContact = isDeclarationPaymentContact(user, file, flow.requestedBy);
-  const status = flow.status;
+  const status = isDeclarationClientPaymentAwaitingConfirmation(flow) ? 'CLIENT_PROOF_SUBMITTED' : flow.status;
 
   const notifyRole = (role: UserRole, message: string, type: 'info' | 'success' | 'warning' = 'info') => {
     const users = getManagedUsersSnapshot().filter((candidate) => candidate.role === role && candidate.isActive);
@@ -79,6 +80,20 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       fileId: file.id,
       link: `/files/${file.id}`,
     }));
+  };
+
+  const notifyDeclarationConfirmers = (message: string) => {
+    const users = getManagedUsersSnapshot();
+    const declarantIds = new Set([flow.requestedBy, file.assignedDeclarantId, file.declarationWorkStartedBy].filter((id): id is string => !!id));
+    users.filter((candidate) => candidate.isActive && candidate.role === 'declarant' && declarantIds.has(candidate.id)).forEach((candidate) => addNotification({
+      userId: candidate.id,
+      title: `${title} payment confirmation required`,
+      message,
+      type: 'warning',
+      fileId: file.id,
+      link: `/files/${file.id}`,
+    }));
+    notifyRole('declaration_manager', message, 'warning');
   };
 
   const saveFlow = (
@@ -155,8 +170,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
         clientPaymentProofUrl = document.fileUrl;
       }
       saveFlow({ ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl, clientPaidAt: new Date() });
-      if (flow.requestedBy) addNotification({ userId: flow.requestedBy, title: `${title} payment reported`, message: `The contact person reported ${title.toUpperCase()} PAID for ${file.fileNumber}.${clientPaymentProofUrl ? ' Payment proof is attached.' : ''} Please confirm the payment.`, type: 'warning', fileId: file.id, link: '/declaration' });
-      notifyRole('declaration_manager', `The contact person reported client ${title.toLowerCase()} payment for ${file.fileNumber}.${clientPaymentProofUrl ? ' Proof is attached.' : ''} Confirm whether the payment is paid.`, 'warning');
+      notifyDeclarationConfirmers(`The contact person reported client ${title.toLowerCase()} payment for ${file.fileNumber}.${clientPaymentProofUrl ? ' Proof is attached.' : ''} Confirm whether the payment is reflected.`);
       setProofFile(null);
       toast.success(`${title} payment reported. It is waiting for declaration confirmation.`);
     } catch {
@@ -194,8 +208,8 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       ...(method === 'cashier' ? { cashierPaidBy: user.id, cashierPaidAt: at } : {}),
       ...(proofUrl ? method === 'finance' ? { financePaymentProofUrl: proofUrl } : method === 'cashier' ? { cashierPaymentProofUrl: proofUrl } : {} : {}),
     };
-    const taxPaid = isTax || !!file.taxPaymentConfirmed;
-    const wharfagePaid = file.transportMode !== 'SEA' || !isTax || !!file.wharfagePaymentConfirmed;
+    const taxPaid = isTax || !!file.taxPaymentConfirmed || file.taxPaymentFlow?.status === 'PAID';
+    const wharfagePaid = file.transportMode !== 'SEA' || !isTax || !!file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID';
     const nextStatus = taxPaid && wharfagePaid
       ? 'TAXES_PAID'
       : isTax && file.transportMode === 'SEA' && !file.wharfageDocumentUrl
@@ -273,7 +287,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     PENDING_DECLARATION_MANAGER: 'Pending · Declaration Manager',
     PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Pending · Documentation Officer' : 'Pending · Assigned Declarant',
     CLIENT_PAYMENT_PENDING: 'Awaiting Client Payment',
-    CLIENT_PROOF_SUBMITTED: 'Pending · Payments Reflected',
+    CLIENT_PROOF_SUBMITTED: 'Awaiting Declarant Confirmation',
     OFFICE_PENDING_COO: 'Pending · COO',
     OFFICE_PENDING_FINANCE: 'Pending · Finance Manager',
     OFFICE_ON_QUEUE: 'Queued · Finance Manager',
@@ -285,7 +299,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     PENDING_DECLARATION_MANAGER: 'Next approver: Declaration Manager',
     PENDING_CONTACT_PERSON: file.transportMode === 'AIR' ? 'Next action: Documentation Officer selects payer' : 'Next action: Assigned Declarant selects payer',
     CLIENT_PAYMENT_PENDING: 'Next action: Client payment; report paid with optional proof',
-    CLIENT_PROOF_SUBMITTED: 'Next action: Declaration team selects Payments Reflected',
+    CLIENT_PROOF_SUBMITTED: 'Next action: Declarant or Declaration Manager confirms the payment',
     OFFICE_PENDING_COO: 'Next approver: COO',
     OFFICE_PENDING_FINANCE: 'Next approver: Finance Manager',
     OFFICE_ON_QUEUE: user?.role === 'cashier' ? 'Queued · Finance Manager must release this request before payment' : 'Next action: Finance Manager releases or pays this queued request',
@@ -338,7 +352,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       {status === 'CLIENT_PAYMENT_PENDING' && isContact && (
         <div className="space-y-2"><Label>Client payment proof (optional)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><p className="text-xs text-slate-500">You can report the payment as paid without attaching proof.</p><Button size="sm" onClick={reportClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button></div>
       )}
-      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported payment. Confirm it has reached the account to complete this declaration payment stage.</p><Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />Payments Reflected</Button></div>}
+      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported payment. Confirm it has reached the account to complete this declaration payment stage.</p><Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />Confirm {kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button></div>}
       {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && (
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false)}>Reject</Button></div></div>
       )}

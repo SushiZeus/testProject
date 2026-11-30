@@ -265,6 +265,13 @@
 - Kept legacy petty-cash/history and loan routes working as tabs inside Requests; removed separate My Request Tracker navigation and the duplicate loan panel from the Petty Cash page.
 - TypeScript and Vite production build passed. No Netlify deployment was made.
 
+## 2026-11-30 · Tax payment confirmation visibility
+
+- When client payment proof is submitted (or legacy saved flow data already contains proof), shipment status now shows “Awaiting confirmation by Declarant” instead of “Waiting for Tax Payment.”
+- Declarants assigned to or owning the declaration work and Declaration Managers both receive a dashboard action item and popup to confirm the reported Tax/Wharfage payment; the manager retains the same confirmation control.
+- Confirmation updates the payment flags and file status, and the tax status no longer remains stale after payment. Removed the misleading generic Finance notification for tax stages that are assigned to another actor.
+- TypeScript and Vite production build passed. Local-only change; no Netlify deployment.
+
 ## Earlier project history
 
 See the repository's Git commit history for prior code changes. This file records concise handoff summaries; it does not replace Git diffs or commits.
