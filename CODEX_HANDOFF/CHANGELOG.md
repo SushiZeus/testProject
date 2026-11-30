@@ -1,5 +1,12 @@
 # Project change log
 
+## 2026-11-30 · Shared declaration tax payment status
+
+- Added a server-backed declaration payment record in the local ERP account database. Contact Person and Documentation Officer client-tax payment reports now persist across browsers instead of only changing that user's local storage.
+- Other signed-in sessions poll and apply the shared payment report, display `WAITING_FOR_DECLARANT_CONFIRMATION`, and show the pending Declarant/Declaration Manager dashboard action. Optional payment proof is stored in the shared database and available to authorized users.
+- The `TAX REFLECTED` action now records the final confirmation centrally; all signed-in sessions then update the shipment to `TAXES_PAID` or the next Wharfage stage as appropriate.
+- Production TypeScript/Vite build passed. Restart the local Vite server once to register the new account API endpoint and initialize its persistent SQLite table. No Netlify deployment.
+
 ## 2026-11-30 · Tax payment confirmation status persistence
 
 - When a contact person reports client tax payment, the shipment status now changes immediately to `WAITING_FOR_DECLARANT_CONFIRMATION` while retaining the `CLIENT_PROOF_SUBMITTED` payment-flow stage for the assigned Declarant or Declaration Manager.

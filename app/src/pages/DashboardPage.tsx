@@ -19,7 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { useAuthStore } from '@/store/authStore';
-import { useFileStore } from '@/store/fileStore';
+import { applySharedDeclarationPayments, publishSharedDeclarationPayment, useFileStore } from '@/store/fileStore';
 import type { FileStatus, ShipmentFile, TransportMode } from '@/types';
 import type { AppRoute } from '@/App';
 import { cn } from '@/lib/utils';
@@ -141,10 +141,10 @@ interface DashboardPageProps {
 
 export function DashboardPage({ navigate }: DashboardPageProps) {
   const { user } = useAuthStore();
-  const { files, updateFileStatus } = useFileStore();
+  const { files } = useFileStore();
   const { requests: pettyCashRequests } = usePettyCashStore();
 
-  const confirmTaxReflected = (fileId: string) => {
+  const confirmTaxReflected = async (fileId: string) => {
     if (!user) return;
     const file = files.find((candidate) => candidate.id === fileId);
     const flow = file?.taxPaymentFlow;
@@ -156,18 +156,24 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       return;
     }
 
-    const confirmedAt = new Date();
-    const wharfagePaid = file.transportMode !== 'SEA' || !!file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID';
-    const nextStatus = wharfagePaid
-      ? 'TAXES_PAID'
-      : file.wharfageDocumentUrl ? 'WAITING_FOR_WHARFAGE_PAYMENT' : 'WAITING_FOR_WHARFAGE_CHARGES';
-    updateFileStatus(file.id, nextStatus, user.id, {
-      taxPaymentFlow: { ...flow, status: 'PAID' },
-      taxPaymentConfirmed: true,
-      taxPaymentConfirmedAt: confirmedAt,
-      ...(wharfagePaid ? { taxesPaidAt: confirmedAt } : {}),
-    });
-    toast.success('Tax payment reflected. Shipment status updated.');
+    if (!file.clientId || !(file.contactPersonId || file.contactPerson?.id)) {
+      toast.error('This shipment is missing its client or contact assignment, so the tax confirmation cannot be shared.');
+      return;
+    }
+    try {
+      const { payment } = await publishSharedDeclarationPayment({
+        action: 'CONFIRM_TAX',
+        fileId: file.id,
+        fileNumber: file.fileNumber,
+        clientId: file.clientId,
+        contactPersonId: file.contactPersonId || file.contactPerson!.id,
+        chargeType: 'TAX',
+      });
+      applySharedDeclarationPayments([payment]);
+      toast.success('Tax payment reflected. Shipment status shared with all users.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not share the tax confirmation. Try again.');
+    }
   };
   const scopedFiles = useMemo(() => user?.role === 'contact_person'
     ? files.filter((file) => file.contactPersonId === user.id && file.clientId === user.clientId)

@@ -37,6 +37,15 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
       proof_name TEXT NOT NULL, proof_data BLOB NOT NULL,
       UNIQUE(file_number, client_id, charge_type)
     );
+    CREATE TABLE IF NOT EXISTS client_declaration_payments (
+      id TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_number TEXT NOT NULL,
+      client_id TEXT NOT NULL, contact_person_id TEXT NOT NULL,
+      requested_by TEXT, assigned_declarant_id TEXT, declaration_work_started_by TEXT,
+      charge_type TEXT NOT NULL CHECK(charge_type = 'TAX'),
+      client_paid_at TEXT NOT NULL, tax_reflected_at TEXT, tax_reflected_by TEXT,
+      proof_mime TEXT, proof_name TEXT, proof_data BLOB,
+      UNIQUE(file_number, client_id, charge_type)
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
       expires_at TEXT NOT NULL
@@ -139,6 +148,102 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
           ? db.prepare('SELECT id,file_id,file_number,client_id,contact_person_id,charge_type,amount,paid_at FROM client_charge_payments WHERE client_id=? ORDER BY paid_at DESC').all(safeUser(actor).clientId || '')
           : db.prepare('SELECT id,file_id,file_number,client_id,contact_person_id,charge_type,amount,paid_at FROM client_charge_payments ORDER BY paid_at DESC').all();
         return send(res, 200, { payments: rows.map((row) => ({ ...row, proofUrl: `/api/accounts/client-charge-proof/${row.id}` })) });
+      }
+      if (path === '/api/accounts/client-declaration-payments' && method === 'GET') {
+        const isClientRole = ['customer', 'contact_person'].includes(actor.role);
+        const rows = isClientRole
+          ? db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,requested_by,assigned_declarant_id,
+              declaration_work_started_by,charge_type,client_paid_at,tax_reflected_at,tax_reflected_by
+              FROM client_declaration_payments WHERE client_id=? ORDER BY client_paid_at DESC`).all(safeUser(actor).clientId || '')
+          : db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,requested_by,assigned_declarant_id,
+              declaration_work_started_by,charge_type,client_paid_at,tax_reflected_at,tax_reflected_by
+              FROM client_declaration_payments ORDER BY client_paid_at DESC`).all();
+        return send(res, 200, { payments: rows.map((row) => ({ ...row, proofUrl: db.prepare('SELECT proof_data FROM client_declaration_payments WHERE id=?').get(row.id)?.proof_data ? `/api/accounts/client-declaration-proof/${row.id}` : undefined })) });
+      }
+      if (path.startsWith('/api/accounts/client-declaration-proof/') && method === 'GET') {
+        const id = path.slice('/api/accounts/client-declaration-proof/'.length);
+        const row = db.prepare('SELECT client_id,proof_mime,proof_name,proof_data FROM client_declaration_payments WHERE id=?').get(id);
+        if (!row?.proof_data || (['customer', 'contact_person'].includes(actor.role) && safeUser(actor).clientId !== row.client_id)) return send(res, 404, { error: 'Payment proof not found' });
+        res.writeHead(200, {
+          'Content-Type': row.proof_mime,
+          'Content-Disposition': `${row.proof_mime === 'application/pdf' || row.proof_mime.startsWith('image/') ? 'inline' : 'attachment'}; filename="${row.proof_name.replace(/[^a-zA-Z0-9._-]/g, '_')}"`,
+          'Content-Length': row.proof_data.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(row.proof_data);
+      }
+      if (path === '/api/accounts/client-declaration-payments' && method === 'POST') {
+        const body = await readBody(req, 15_000_000);
+        const user = safeUser(actor);
+        const chargeType = String(body.chargeType || '');
+        const identityValid = typeof body.fileId === 'string' && !!body.fileId &&
+          typeof body.fileNumber === 'string' && !!body.fileNumber &&
+          typeof body.clientId === 'string' && !!body.clientId &&
+          typeof body.contactPersonId === 'string' && !!body.contactPersonId;
+        if (!identityValid || chargeType !== 'TAX') return send(res, 400, { error: 'Invalid declaration tax payment confirmation' });
+
+        if (body.action === 'REPORT_PAID') {
+          if (!['contact_person', 'documentation_officer'].includes(actor.role) || user.id !== body.contactPersonId ||
+              (actor.role === 'contact_person' && user.clientId !== body.clientId)) {
+            return send(res, 403, { error: 'Only the assigned client contact can report this payment' });
+          }
+          let proofMime = null;
+          let proofName = null;
+          let proofData = null;
+          if (body.proofDataUrl) {
+            const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=]+)$/.exec(body.proofDataUrl);
+            proofMime = match?.[1] || '';
+            const permitted = ['application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'image/jpeg', 'image/png', 'image/webp'];
+            if (!match || !permitted.includes(proofMime)) return send(res, 400, { error: 'Attach a PDF, document, or photo' });
+            proofData = Buffer.from(match[2], 'base64');
+            if (!proofData.length || proofData.length > 10_000_000) return send(res, 400, { error: 'Payment proof must be under 10 MB' });
+            proofName = String(body.proofName || 'tax-payment-proof').slice(0, 180);
+          }
+          const existing = db.prepare(`SELECT id FROM client_declaration_payments
+            WHERE file_number=? AND client_id=? AND charge_type=?`).get(body.fileNumber, body.clientId, chargeType);
+          const id = existing?.id || randomUUID();
+          const paidAt = now();
+          db.prepare(`INSERT INTO client_declaration_payments
+            (id,file_id,file_number,client_id,contact_person_id,requested_by,assigned_declarant_id,declaration_work_started_by,
+             charge_type,client_paid_at,proof_mime,proof_name,proof_data)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(file_number,client_id,charge_type) DO UPDATE SET
+              file_id=excluded.file_id,contact_person_id=excluded.contact_person_id,
+              requested_by=COALESCE(excluded.requested_by,client_declaration_payments.requested_by),
+              assigned_declarant_id=COALESCE(excluded.assigned_declarant_id,client_declaration_payments.assigned_declarant_id),
+              declaration_work_started_by=COALESCE(excluded.declaration_work_started_by,client_declaration_payments.declaration_work_started_by),
+              client_paid_at=excluded.client_paid_at,
+              proof_mime=COALESCE(excluded.proof_mime,client_declaration_payments.proof_mime),
+              proof_name=COALESCE(excluded.proof_name,client_declaration_payments.proof_name),
+              proof_data=COALESCE(excluded.proof_data,client_declaration_payments.proof_data)`)
+            .run(id, body.fileId, body.fileNumber, body.clientId, body.contactPersonId,
+              body.requestedBy || null, body.assignedDeclarantId || null, body.declarationWorkStartedBy || null,
+              chargeType, paidAt, proofMime, proofName, proofData);
+          const payment = db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,requested_by,
+            assigned_declarant_id,declaration_work_started_by,charge_type,client_paid_at,tax_reflected_at,tax_reflected_by
+            FROM client_declaration_payments WHERE id=?`).get(id);
+          const hasProof = !!proofData || !!db.prepare('SELECT proof_data FROM client_declaration_payments WHERE id=?').get(id)?.proof_data;
+          return send(res, 200, { payment: { ...payment, proofUrl: hasProof ? `/api/accounts/client-declaration-proof/${id}` : undefined } });
+        }
+
+        if (body.action === 'CONFIRM_TAX') {
+          if (!['declarant', 'declaration_manager'].includes(actor.role)) return send(res, 403, { error: 'Only Declaration can confirm tax reflection' });
+          const existing = db.prepare(`SELECT * FROM client_declaration_payments
+            WHERE file_number=? AND client_id=? AND charge_type='TAX'`).get(body.fileNumber, body.clientId);
+          if (!existing) return send(res, 404, { error: 'No client tax payment is awaiting confirmation for this file' });
+          if (existing.file_id !== body.fileId || existing.contact_person_id !== body.contactPersonId) return send(res, 404, { error: 'Tax payment record does not match this shipment contact' });
+          if (actor.role === 'declarant' && ![existing.requested_by, existing.assigned_declarant_id, existing.declaration_work_started_by].includes(user.id)) {
+            return send(res, 403, { error: 'This tax payment is assigned to a different Declarant' });
+          }
+          const reflectedAt = now();
+          db.prepare('UPDATE client_declaration_payments SET tax_reflected_at=?,tax_reflected_by=? WHERE id=?').run(reflectedAt, user.id, existing.id);
+          const payment = db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,requested_by,
+            assigned_declarant_id,declaration_work_started_by,charge_type,client_paid_at,tax_reflected_at,tax_reflected_by
+            FROM client_declaration_payments WHERE id=?`).get(existing.id);
+          return send(res, 200, { payment: { ...payment, proofUrl: existing.proof_data ? `/api/accounts/client-declaration-proof/${existing.id}` : undefined } });
+        }
+        return send(res, 400, { error: 'Unknown declaration payment action' });
       }
       if (path.startsWith('/api/accounts/client-charge-proof/') && method === 'GET') {
         const id = path.slice('/api/accounts/client-charge-proof/'.length);

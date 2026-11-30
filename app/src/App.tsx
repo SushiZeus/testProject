@@ -42,7 +42,7 @@ import { PerformanceDashboardPage } from '@/pages/PerformanceDashboardPage';
 import { OutsourcingDashboardPage } from '@/pages/OutsourcingDashboardPage';
 import { QuotationsPage } from '@/pages/QuotationsPage';
 import { useAuthStore } from '@/store/authStore';
-import { syncSharedClientPayments } from '@/store/fileStore';
+import { syncSharedClientPayments, syncSharedDeclarationPayments } from '@/store/fileStore';
 import { initializeSampleData } from '@/utils/initializeSampleData';
 import type { User, UserRole } from '@/types';
 
@@ -185,7 +185,10 @@ function App() {
 
   useEffect(() => {
     if (!user?.id) return;
-    const refreshPayments = () => { syncSharedClientPayments(user).catch((error) => console.error('Could not refresh shared client payments:', error)); };
+    const refreshPayments = () => {
+      syncSharedClientPayments(user).catch((error) => console.error('Could not refresh shared client payments:', error));
+      syncSharedDeclarationPayments(user).catch((error) => console.error('Could not refresh shared declaration payments:', error));
+    };
     refreshPayments();
     const timer = window.setInterval(refreshPayments, 5_000);
     return () => window.clearInterval(timer);

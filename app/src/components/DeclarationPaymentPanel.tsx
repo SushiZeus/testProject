@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuthStore } from '@/store/authStore';
 import { useDocumentStore } from '@/store/documentStore';
-import { useFileStore } from '@/store/fileStore';
+import { applySharedDeclarationPayments, publishSharedDeclarationPayment, useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import type { DeclarationPaymentFlow, ShipmentFile, UserRole } from '@/types';
@@ -172,15 +172,30 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       // Keep the shipment's primary status in sync with the payment workflow.
       // Otherwise modules that read file.status continue to show WAITING_FOR_TAX_PAYMENT
       // even though the contact person has reported the payment.
-      saveFlow(
-        { ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl, clientPaidAt: new Date() },
-        'WAITING_FOR_DECLARANT_CONFIRMATION',
-      );
+      const clientPaidAt = new Date();
+      if (isTax) {
+        if (!file.clientId) throw new Error('This shipment has no linked client record, so the confirmation cannot be shared.');
+        const { payment } = await publishSharedDeclarationPayment({
+          action: 'REPORT_PAID',
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          clientId: file.clientId,
+          contactPersonId: user.id,
+          chargeType: 'TAX',
+          requestedBy: flow.requestedBy,
+          assignedDeclarantId: file.assignedDeclarantId,
+          declarationWorkStartedBy: file.declarationWorkStartedBy,
+          ...(clientPaymentProofUrl?.startsWith('data:') ? { proofDataUrl: clientPaymentProofUrl, proofName: proofFile?.name } : {}),
+        });
+        applySharedDeclarationPayments([payment]);
+      } else {
+        saveFlow({ ...flow, status: 'CLIENT_PROOF_SUBMITTED', clientPaymentProofUrl, clientPaidAt }, 'WAITING_FOR_DECLARANT_CONFIRMATION');
+      }
       notifyDeclarationConfirmers(`The contact person reported client ${title.toLowerCase()} payment for ${file.fileNumber}.${clientPaymentProofUrl ? ' Proof is attached.' : ''} Confirm whether the payment is reflected.`);
       setProofFile(null);
       toast.success(`${title} payment reported. It is waiting for declaration confirmation.`);
-    } catch {
-      toast.error('Could not save the payment proof. Try a smaller file.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not share the tax payment confirmation. Try again.');
     }
   };
 
@@ -196,8 +211,30 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     toast.success(approve ? 'Approved; sent to Finance Manager' : 'Payment request rejected');
   };
 
-  const markPaid = (method: 'client' | 'finance' | 'cashier', proofUrl?: string) => {
+  const markPaid = async (method: 'client' | 'finance' | 'cashier', proofUrl?: string) => {
     if (!user) return;
+    if (method === 'client' && isTax) {
+      if (!file.clientId || !(file.contactPersonId || file.contactPerson?.id)) {
+        toast.error('This shipment is missing its client or contact assignment, so tax confirmation cannot be shared.');
+        return;
+      }
+      try {
+        const { payment } = await publishSharedDeclarationPayment({
+          action: 'CONFIRM_TAX',
+          fileId: file.id,
+          fileNumber: file.fileNumber,
+          clientId: file.clientId,
+          contactPersonId: file.contactPersonId || file.contactPerson!.id,
+          chargeType: 'TAX',
+        });
+        applySharedDeclarationPayments([payment]);
+        notifyContact('Tax payment has been reflected and confirmed in the declaration system.', 'info');
+        toast.success('Tax payment confirmed and shared with all users');
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Could not share the tax confirmation. Try again.');
+      }
+      return;
+    }
     const at = new Date();
     const officePayment = method === 'finance' || method === 'cashier';
     const amount = Number(paymentAmount);
@@ -248,7 +285,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     try {
       const proof = action === 'paid' && proofFile ? await uploadOfficeProof(proofFile) : undefined;
       if (action === 'paid') {
-        markPaid('finance', proof?.fileUrl);
+        await markPaid('finance', proof?.fileUrl);
       } else {
         const nextStatus = action === 'queue' ? 'OFFICE_ON_QUEUE' : 'OFFICE_READY_FOR_CASHIER';
         saveFlow({ ...flow, status: nextStatus, financePriorityBy: user.id, financePriorityAt: new Date() });
@@ -265,7 +302,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
     if (!user || user.role !== 'cashier' || status !== 'OFFICE_READY_FOR_CASHIER') return;
     try {
       const proof = proofFile ? await uploadOfficeProof(proofFile) : undefined;
-      markPaid('cashier', proof?.fileUrl);
+      await markPaid('cashier', proof?.fileUrl);
       setProofFile(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Could not save payment proof');
@@ -358,7 +395,7 @@ export function DeclarationPaymentPanel({ file, kind }: Props) {
       {status === 'CLIENT_PAYMENT_PENDING' && isContact && (
         <div className="space-y-2"><Label>Client payment proof (optional)</Label><input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(event) => setProofFile(event.target.files?.[0] || null)} /><p className="text-xs text-slate-500">You can report the payment as paid without attaching proof.</p><Button size="sm" onClick={reportClientPayment}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button></div>
       )}
-      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported payment. Confirm it has reached the account to complete this declaration payment stage.</p><Button size="sm" onClick={() => markPaid('client')}><CheckCircle className="mr-2 h-4 w-4" />Confirm {kind === 'TAX' ? 'TAX PAID' : 'WHARFAGE PAID'}</Button></div>}
+      {status === 'CLIENT_PROOF_SUBMITTED' && canConfirmClientPayment && <div className="space-y-2"><p className="text-slate-700">The contact person reported payment. Confirm it has reached the account to complete this declaration payment stage.</p><Button size="sm" onClick={() => { void markPaid('client'); }}><CheckCircle className="mr-2 h-4 w-4" />{kind === 'TAX' ? 'TAX REFLECTED' : 'Confirm WHARFAGE PAID'}</Button></div>}
       {status === 'OFFICE_PENDING_COO' && user?.role === 'coo' && (
         <div className="space-y-2"><Label>COO review</Label><Textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Add a review comment" /><div className="flex gap-2"><Button size="sm" onClick={() => decision(true)}>Proceed</Button><Button size="sm" variant="destructive" onClick={() => decision(false)}>Reject</Button></div></div>
       )}

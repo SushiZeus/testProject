@@ -21,6 +21,22 @@ export interface SharedClientPayment {
   proofUrl: string;
 }
 
+export interface SharedDeclarationPayment {
+  id: string;
+  file_id: string;
+  file_number: string;
+  client_id: string;
+  contact_person_id: string;
+  requested_by?: string;
+  assigned_declarant_id?: string;
+  declaration_work_started_by?: string;
+  charge_type: 'TAX';
+  client_paid_at: string;
+  tax_reflected_at?: string;
+  tax_reflected_by?: string;
+  proofUrl?: string;
+}
+
 const sharedChargeFields = {
   PORT: { flow: 'portChargesPayment', paidAt: 'portChargesPaidAt', amount: 'portChargesAmount', label: 'Port Charges' },
   SWISSPORT: { flow: 'swissportChargesPayment', paidAt: 'swissportChargesPaidAt', amount: 'swissportChargesAmount', label: 'Swissport Charges' },
@@ -252,6 +268,92 @@ export function applySharedClientPayments(payments: SharedClientPayment[]) {
   if (changed) {
     state = { ...state, files, activityLogs: [...state.activityLogs, ...addedLogs] };
     notify();
+  }
+}
+
+export function applySharedDeclarationPayments(payments: SharedDeclarationPayment[]) {
+  const addedLogs: ActivityLog[] = [];
+  let changed = false;
+  const files = state.files.map((file) => {
+    const payment = payments.find((entry) => entry.file_number === file.fileNumber && entry.client_id === file.clientId && entry.charge_type === 'TAX');
+    if (!payment) return file;
+    const currentFlow = file.taxPaymentFlow || {};
+    const paidAt = new Date(payment.client_paid_at);
+    const reflectedAt = payment.tax_reflected_at ? new Date(payment.tax_reflected_at) : undefined;
+    const isReflected = !!reflectedAt;
+    const alreadyReported = !isReflected && !file.taxPaymentConfirmed && currentFlow.status === 'CLIENT_PROOF_SUBMITTED' &&
+      new Date(currentFlow.clientPaidAt || 0).getTime() === paidAt.getTime() &&
+      (!payment.proofUrl || currentFlow.clientPaymentProofUrl === payment.proofUrl);
+    const alreadyReflected = isReflected && !!file.taxPaymentConfirmed && currentFlow.status === 'PAID';
+    if (alreadyReported || alreadyReflected) return file;
+
+    const wharfagePaid = file.transportMode !== 'SEA' || !!file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID';
+    const fileStatus: ShipmentFile['status'] = !isReflected
+      ? 'WAITING_FOR_DECLARANT_CONFIRMATION'
+      : wharfagePaid ? 'TAXES_PAID' : file.wharfageDocumentUrl ? 'WAITING_FOR_WHARFAGE_PAYMENT' : 'WAITING_FOR_WHARFAGE_CHARGES';
+    const taxPaymentFlow = {
+      ...currentFlow,
+      requestedBy: currentFlow.requestedBy || payment.requested_by,
+      payer: 'CLIENT' as const,
+      status: isReflected ? 'PAID' as const : 'CLIENT_PROOF_SUBMITTED' as const,
+      clientPaidAt: paidAt,
+      ...(payment.proofUrl ? { clientPaymentProofUrl: payment.proofUrl } : {}),
+    };
+    const next: ShipmentFile = {
+      ...file,
+      status: fileStatus,
+      taxPaymentFlow,
+      ...(isReflected ? {
+        taxPaymentConfirmed: true,
+        taxPaymentConfirmedAt: reflectedAt,
+        ...(wharfagePaid ? { taxesPaidAt: reflectedAt } : {}),
+      } : {}),
+      updatedAt: new Date(isReflected ? reflectedAt! : paidAt),
+    };
+    changed = true;
+    if (!state.activityLogs.some((log) => log.id === `shared-declaration-${payment.id}-${isReflected ? 'reflected' : 'reported'}`)) {
+      addedLogs.push({
+        id: `shared-declaration-${payment.id}-${isReflected ? 'reflected' : 'reported'}`,
+        fileId: file.id,
+        userId: isReflected ? payment.tax_reflected_by || payment.contact_person_id : payment.contact_person_id,
+        action: isReflected ? 'STATUS_CHANGED' : 'WORKFLOW_UPDATED',
+        description: isReflected ? 'Tax payment reflected and confirmed by Declaration' : 'Contact person reported tax paid; awaiting Declarant confirmation',
+        createdAt: isReflected ? reflectedAt! : paidAt,
+      });
+    }
+    return next;
+  });
+  if (changed) {
+    state = { ...state, files, activityLogs: [...state.activityLogs, ...addedLogs] };
+    notify();
+  }
+}
+
+export async function publishSharedDeclarationPayment(input: {
+  action: 'REPORT_PAID' | 'CONFIRM_TAX';
+  fileId: string;
+  fileNumber: string;
+  clientId: string;
+  contactPersonId: string;
+  chargeType: 'TAX';
+  requestedBy?: string;
+  assignedDeclarantId?: string;
+  declarationWorkStartedBy?: string;
+  proofDataUrl?: string;
+  proofName?: string;
+}) {
+  return accountRequest<{ payment: SharedDeclarationPayment }>('client-declaration-payments', input);
+}
+
+let declarationPaymentSyncRunning = false;
+export async function syncSharedDeclarationPayments(_user: { id: string }) {
+  if (declarationPaymentSyncRunning) return;
+  declarationPaymentSyncRunning = true;
+  try {
+    const response = await accountRequest<{ payments: SharedDeclarationPayment[] }>('client-declaration-payments');
+    applySharedDeclarationPayments(response.payments);
+  } finally {
+    declarationPaymentSyncRunning = false;
   }
 }
 
