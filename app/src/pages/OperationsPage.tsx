@@ -38,7 +38,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Progress } from '@/components/ui/progress';
 import { useAuthStore } from '@/store/authStore';
-import { useFileStore } from '@/store/fileStore';
+import { publishSharedPermitPayerRequest, useFileStore } from '@/store/fileStore';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useDocumentStore } from '@/store/documentStore';
@@ -469,7 +469,7 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     setSelectedFile(null);
   };
 
-  const handlePermitInvoiceUpload = () => {
+  const handlePermitInvoiceUpload = async () => {
     if (!selectedFile || !user) return;
 
     if (!permitForm.invoiceFile) {
@@ -478,25 +478,28 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
     }
 
     const requestedAt = new Date();
+    const contactPersonId = selectedFile.contactPersonId || selectedFile.contactPerson?.id || getDeclarationPaymentContactIds(selectedFile, user.id)[0];
+    if (!selectedFile.clientId || !contactPersonId) {
+      toast.error('The file needs a linked client and assigned Contact Person before requesting permit payment.');
+      return;
+    }
+    const sharedRequestId = crypto.randomUUID();
     updateFileStatus(
       selectedFile.id,
       'WAITING_FOR_PERMIT_PAYMENTS',
       user.id,
       {
         permitInvoiceUrl: URL.createObjectURL(permitForm.invoiceFile),
-        permitPaymentFlow: { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON' },
+        permitPaymentFlow: { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON', sharedRequestId },
         assignedPermitsClerkId: user.id,
       }
     );
 
-    getDeclarationPaymentContactIds(selectedFile, user.id).forEach((contactId) => addNotification({
-      userId: contactId,
-      title: 'Permit payment · payer selection required',
-      message: `Select whether the office or client will pay the permit invoice for ${selectedFile.fileNumber}.`,
-      type: 'warning',
-      fileId: selectedFile.id,
-      link: `/files/${selectedFile.id}`,
-    }));
+    try {
+      await publishSharedPermitPayerRequest({ action: 'CREATE', id: sharedRequestId, fileId: selectedFile.id, fileNumber: selectedFile.fileNumber, clientId: selectedFile.clientId, contactPersonId, permitName: 'Permit' });
+    } catch {
+      toast.error('Permit invoice saved, but the Contact Person alert could not sync yet. The local system will retry while it is running.');
+    }
 
     toast.success('Permit invoice uploaded — waiting for the Contact Person to select the payer');
     setPermitInvoiceDialogOpen(false);
@@ -897,6 +900,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       toast.error('Select Not available before uploading an invoice; availability is locked after an upload');
       return;
     }
+    const contactPersonId = file.contactPersonId || file.contactPerson?.id || getDeclarationPaymentContactIds(file, user.id)[0];
+    if (!file.clientId || !contactPersonId) {
+      toast.error('The file needs a linked client and assigned Contact Person before requesting permit payment.');
+      return;
+    }
     let uploadedDocument;
     try {
       uploadedDocument = await uploadDocument({
@@ -913,8 +921,9 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       return;
     }
     const requestedAt = new Date();
+    const sharedRequestId = crypto.randomUUID();
     const requiredPermits = (file.requiredPermits || []).map((permit) => permit.id === permitId
-      ? { ...permit, invoiceUrl: uploadedDocument.fileUrl, invoiceDocumentId: uploadedDocument.id, invoiceUploadedAt: requestedAt, paidAt: undefined, paidBy: undefined, paymentFlow: { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON' as const } }
+      ? { ...permit, invoiceUrl: uploadedDocument.fileUrl, invoiceDocumentId: uploadedDocument.id, invoiceUploadedAt: requestedAt, paidAt: undefined, paidBy: undefined, paymentFlow: { requestedBy: user.id, requestedAt, status: 'PENDING_CONTACT_PERSON' as const, sharedRequestId } }
       : permit);
     addDocument(file.id, {
       id: uploadedDocument.id,
@@ -930,14 +939,11 @@ export function OperationsPage({ navigate }: OperationsPageProps) {
       permitsDoneAt: undefined,
       assignedPermitsClerkId: user.id,
     });
-    getDeclarationPaymentContactIds(file, user.id).forEach((contactId) => addNotification({
-      userId: contactId,
-      title: 'Permit payment · payer selection required',
-      message: `Select whether the office or client will pay the ${selectedPermit.name} permit invoice for ${file.fileNumber}.`,
-      type: 'warning',
-      fileId: file.id,
-      link: `/files/${file.id}`,
-    }));
+    try {
+      await publishSharedPermitPayerRequest({ action: 'CREATE', id: sharedRequestId, fileId: file.id, fileNumber: file.fileNumber, clientId: file.clientId, contactPersonId, permitName: selectedPermit.name });
+    } catch {
+      toast.error('Permit invoice saved, but the Contact Person alert could not sync yet. The local system will retry while it is running.');
+    }
     toast.success(`Invoice uploaded for ${requiredPermits.find((permit) => permit.id === permitId)?.name}`);
   };
 

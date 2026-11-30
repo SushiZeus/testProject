@@ -44,6 +44,7 @@ export type ShipmentChargePaymentStatus =
 export interface ShipmentChargePaymentFlow {
   requestedBy?: string;
   requestedAt?: Date;
+  sharedRequestId?: string;
   payer?: ShipmentChargePayer;
   status?: ShipmentChargePaymentStatus;
   paymentSource?: FundingSource;

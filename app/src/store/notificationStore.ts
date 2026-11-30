@@ -142,10 +142,6 @@ const notify = () => {
 };
 
 const addNotification: NotificationState['addNotification'] = (notification) => {
-      // Documentation officers do not receive file notifications
-      const targetUser = getManagedUsersSnapshot().find(u => u.id === notification.userId);
-      if (targetUser?.role === 'documentation_officer') return;
-
       const newNotification: Notification = {
         id: Math.random().toString(36).substr(2, 9),
         ...notification,

@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuthStore } from '@/store/authStore';
 import { useDocumentStore } from '@/store/documentStore';
-import { useFileStore } from '@/store/fileStore';
+import { publishSharedPermitPayerRequest, useFileStore } from '@/store/fileStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { getManagedUsersSnapshot } from '@/store/userManagementStore';
 import { hasPermitWorkflow, permitsAlreadyCompleted, permitsReadyToProceed } from '@/utils/permitWorkflow';
@@ -82,10 +82,25 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     }
   };
 
-  const selectPayer = (permitId: string | undefined, payer: 'CLIENT' | 'OFFICE') => {
+  const selectPayer = async (permitId: string | undefined, payer: 'CLIENT' | 'OFFICE') => {
     if (!user || !isDeclarationPaymentContact(user, file, (permitId ? permits.find((item) => item.id === permitId)?.paymentFlow : file.permitPaymentFlow)?.requestedBy)) return;
     const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
     const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
+    if (flow.sharedRequestId || file.clientId) {
+      try {
+        await publishSharedPermitPayerRequest({
+          action: 'SELECT_PAYER',
+          ...(flow.sharedRequestId ? { id: flow.sharedRequestId } : {}),
+          fileNumber: file.fileNumber,
+          clientId: file.clientId,
+          permitName: permit?.name || 'Permit',
+          payer,
+        });
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : 'Could not update the shared permit request. Try again.');
+        return;
+      }
+    }
     const nextFlow: ShipmentChargePaymentFlow = { ...flow, payer, status: payer === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'OFFICE_PENDING_OPERATIONS' };
     savePermitFlow(permitId, nextFlow);
     if (payer === 'OFFICE') notifyRole('operations_manager', 'Permit payment request · Operations review', `The Contact Person selected office payment for ${permit?.name || 'Permit'} on file ${file.fileNumber}. Review the request.`);

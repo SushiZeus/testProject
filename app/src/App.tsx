@@ -42,7 +42,7 @@ import { PerformanceDashboardPage } from '@/pages/PerformanceDashboardPage';
 import { OutsourcingDashboardPage } from '@/pages/OutsourcingDashboardPage';
 import { QuotationsPage } from '@/pages/QuotationsPage';
 import { useAuthStore } from '@/store/authStore';
-import { syncSharedClientPayments, syncSharedDeclarationPayments } from '@/store/fileStore';
+import { syncSharedClientPayments, syncSharedDeclarationPayments, syncSharedPermitPayerRequests } from '@/store/fileStore';
 import { initializeSampleData } from '@/utils/initializeSampleData';
 import type { User, UserRole } from '@/types';
 
@@ -188,6 +188,7 @@ function App() {
     const refreshPayments = () => {
       syncSharedClientPayments(user).catch((error) => console.error('Could not refresh shared client payments:', error));
       syncSharedDeclarationPayments(user).catch((error) => console.error('Could not refresh shared declaration payments:', error));
+      syncSharedPermitPayerRequests(user).catch((error) => console.error('Could not refresh shared permit payer requests:', error));
     };
     refreshPayments();
     const timer = window.setInterval(refreshPayments, 5_000);

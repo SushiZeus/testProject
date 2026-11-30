@@ -37,6 +37,20 @@ export interface SharedDeclarationPayment {
   proofUrl?: string;
 }
 
+export interface SharedPermitPayerRequest {
+  id: string;
+  file_id: string;
+  file_number: string;
+  client_id: string;
+  contact_person_id: string;
+  permit_name: string;
+  requested_by: string;
+  status: string;
+  payer?: 'CLIENT' | 'OFFICE';
+  created_at: string;
+  updated_at: string;
+}
+
 const sharedChargeFields = {
   PORT: { flow: 'portChargesPayment', paidAt: 'portChargesPaidAt', amount: 'portChargesAmount', label: 'Port Charges' },
   SWISSPORT: { flow: 'swissportChargesPayment', paidAt: 'swissportChargesPaidAt', amount: 'swissportChargesAmount', label: 'Swissport Charges' },
@@ -203,6 +217,101 @@ let state: {
   clients: Client[];
   activityLogs: ActivityLog[];
 } = loadState();
+
+let permitPayerRequestSyncRunning = false;
+
+export async function publishSharedPermitPayerRequest(input:
+  | { action: 'CREATE'; id: string; fileId: string; fileNumber: string; clientId: string; contactPersonId: string; permitName: string }
+  | { action: 'SELECT_PAYER'; id?: string; fileNumber: string; clientId: string; permitName: string; payer: 'CLIENT' | 'OFFICE' }
+) {
+  return accountRequest<{ request?: SharedPermitPayerRequest; ok?: boolean; status?: string; payer?: 'CLIENT' | 'OFFICE' }>('permit-payer-requests', input);
+}
+
+const savePermitRequestId = (fileId: string, permitId: string | undefined, requestId: string) => {
+  const files = state.files.map((file) => {
+    if (file.id !== fileId) return file;
+    if (permitId) return {
+      ...file,
+      requiredPermits: (file.requiredPermits || []).map((permit) => permit.id === permitId
+        ? { ...permit, paymentFlow: { ...permit.paymentFlow, sharedRequestId: requestId } }
+        : permit),
+    };
+    return { ...file, permitPaymentFlow: { ...file.permitPaymentFlow, sharedRequestId: requestId } };
+  });
+  state = { ...state, files };
+  notify();
+};
+
+/**
+ * Persist pending permit payer requests on the local account server and pull
+ * requests for the signed-in Contact Person into their notification inbox.
+ * This bridges the per-browser shipment store across separate user sessions.
+ */
+export async function syncSharedPermitPayerRequests(user: { id: string; role: string }) {
+  if (permitPayerRequestSyncRunning) return;
+  permitPayerRequestSyncRunning = true;
+  try {
+    if (user.role === 'permits_clerk') {
+      for (const file of state.files) {
+        if (!file.clientId) continue;
+        const pendingPermits = (file.requiredPermits || []).filter((permit) =>
+          !!permit.invoiceUrl && !permit.paidAt &&
+          (!permit.paymentFlow?.status || ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(permit.paymentFlow.status))
+        );
+        for (const permit of pendingPermits) {
+          const contactPersonId = file.contactPersonId || file.contactPerson?.id ||
+            (file.transportMode === 'AIR' ? file.createdBy : file.assignedDeclarantId);
+          if (!contactPersonId) continue;
+          const requestId = permit.paymentFlow?.sharedRequestId ||
+            `permit-${file.id}-${permit.id}-${new Date(permit.invoiceUploadedAt || file.updatedAt).getTime()}`;
+          await publishSharedPermitPayerRequest({
+            action: 'CREATE', id: requestId, fileId: file.id, fileNumber: file.fileNumber,
+            clientId: file.clientId, contactPersonId, permitName: permit.name,
+          });
+          if (permit.paymentFlow?.sharedRequestId !== requestId) savePermitRequestId(file.id, permit.id, requestId);
+        }
+        if (file.permitInvoiceUrl && file.status === 'WAITING_FOR_PERMIT_PAYMENTS' &&
+            (!file.permitPaymentFlow?.status || ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(file.permitPaymentFlow.status))) {
+          const contactPersonId = file.contactPersonId || file.contactPerson?.id ||
+            (file.transportMode === 'AIR' ? file.createdBy : file.assignedDeclarantId);
+          if (!contactPersonId) continue;
+          const requestId = file.permitPaymentFlow?.sharedRequestId ||
+            `permit-${file.id}-legacy-${new Date(file.updatedAt).getTime()}`;
+          await publishSharedPermitPayerRequest({
+            action: 'CREATE', id: requestId, fileId: file.id, fileNumber: file.fileNumber,
+            clientId: file.clientId, contactPersonId, permitName: 'Permit',
+          });
+          if (file.permitPaymentFlow?.sharedRequestId !== requestId) savePermitRequestId(file.id, undefined, requestId);
+        }
+      }
+      return;
+    }
+
+    const response = await accountRequest<{ requests: SharedPermitPayerRequest[] }>('permit-payer-requests');
+    if (!response.requests.length || typeof window === 'undefined') return;
+    const storageKey = `seenPermitPayerRequests:${user.id}`;
+    let priorSeen: string[] = [];
+    try { priorSeen = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { /* Reset a corrupted local notification cursor. */ }
+    const seen = new Set<string>(priorSeen);
+    const { useNotificationStore } = await import('@/store/notificationStore');
+    const { addNotification } = useNotificationStore.getState();
+    response.requests.forEach((request) => {
+      if (seen.has(request.id)) return;
+      addNotification({
+        userId: user.id,
+        title: 'Permit payment · payer selection required',
+        message: `Select whether the office or client will pay the ${request.permit_name} permit invoice for ${request.file_number}.`,
+        type: 'warning',
+        fileId: request.file_id,
+        link: `/files/${request.file_id}`,
+      });
+      seen.add(request.id);
+    });
+    localStorage.setItem(storageKey, JSON.stringify([...seen]));
+  } finally {
+    permitPayerRequestSyncRunning = false;
+  }
+}
 
 const listeners = new Set<() => void>();
 

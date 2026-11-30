@@ -46,6 +46,13 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
       proof_mime TEXT, proof_name TEXT, proof_data BLOB,
       UNIQUE(file_number, client_id, charge_type)
     );
+    CREATE TABLE IF NOT EXISTS permit_payer_requests (
+      id TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_number TEXT NOT NULL,
+      client_id TEXT NOT NULL, contact_person_id TEXT NOT NULL,
+      permit_name TEXT NOT NULL, requested_by TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING_CONTACT_PERSON', payer TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
       expires_at TEXT NOT NULL
@@ -141,6 +148,52 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
       if (path === '/api/accounts/directory' && method === 'GET') {
         const users = db.prepare('SELECT profile,active FROM accounts ORDER BY created_at DESC').all().map(safeUser);
         return send(res, 200, { users });
+      }
+      if (path === '/api/accounts/permit-payer-requests' && method === 'GET') {
+        const requests = db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,permit_name,
+          requested_by,status,payer,created_at,updated_at FROM permit_payer_requests
+          WHERE contact_person_id=? AND status='PENDING_CONTACT_PERSON' ORDER BY created_at DESC`).all(actor.id);
+        return send(res, 200, { requests });
+      }
+      if (path === '/api/accounts/permit-payer-requests' && method === 'POST') {
+        const body = await readBody(req);
+        if (body.action === 'CREATE') {
+          if (!requireRole(actor, ['permits_clerk', 'administrator']) ||
+              typeof body.id !== 'string' || !body.id || typeof body.fileId !== 'string' || !body.fileId ||
+              typeof body.fileNumber !== 'string' || !body.fileNumber || typeof body.clientId !== 'string' || !body.clientId ||
+              typeof body.contactPersonId !== 'string' || !body.contactPersonId || typeof body.permitName !== 'string' || !body.permitName) {
+            return send(res, 400, { error: 'Invalid permit payer request' });
+          }
+          const contact = findId.get(body.contactPersonId);
+          if (!contact?.active) return send(res, 404, { error: 'Assigned Contact Person account was not found' });
+          const createdAt = now();
+          db.prepare(`INSERT OR IGNORE INTO permit_payer_requests
+            (id,file_id,file_number,client_id,contact_person_id,permit_name,requested_by,status,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,'PENDING_CONTACT_PERSON',?,?)`)
+            .run(body.id, body.fileId, body.fileNumber, body.clientId, body.contactPersonId,
+              String(body.permitName).trim().slice(0, 100), actor.id, createdAt, createdAt);
+          const request = db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,permit_name,
+            requested_by,status,payer,created_at,updated_at FROM permit_payer_requests WHERE id=?`).get(body.id);
+          return send(res, 200, { request });
+        }
+        if (body.action === 'SELECT_PAYER') {
+          const payer = body.payer === 'CLIENT' || body.payer === 'OFFICE' ? body.payer : null;
+          const existing = typeof body.id === 'string'
+            ? db.prepare('SELECT * FROM permit_payer_requests WHERE id=?').get(body.id)
+            : typeof body.fileNumber === 'string' && typeof body.clientId === 'string' && typeof body.permitName === 'string'
+              ? db.prepare(`SELECT * FROM permit_payer_requests WHERE file_number=? AND client_id=? AND permit_name=?
+                  AND contact_person_id=? AND status='PENDING_CONTACT_PERSON' ORDER BY created_at DESC LIMIT 1`)
+                  .get(body.fileNumber, body.clientId, body.permitName, actor.id)
+              : undefined;
+          if (!existing || existing.contact_person_id !== actor.id || existing.status !== 'PENDING_CONTACT_PERSON' || !payer) {
+            return send(res, 403, { error: 'This permit payer request is no longer assigned to your account' });
+          }
+          const status = payer === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'OFFICE_PENDING_OPERATIONS';
+          db.prepare('UPDATE permit_payer_requests SET status=?,payer=?,updated_at=? WHERE id=?')
+            .run(status, payer, now(), existing.id);
+          return send(res, 200, { ok: true, status, payer });
+        }
+        return send(res, 400, { error: 'Unknown permit payer request action' });
       }
       if (path === '/api/accounts/client-charge-payments' && method === 'GET') {
         const isClientRole = ['customer', 'contact_person'].includes(actor.role);
