@@ -177,14 +177,13 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
         const body = await readBody(req, 15_000_000);
         const user = safeUser(actor);
         const chargeType = String(body.chargeType || '');
-        const identityValid = typeof body.fileId === 'string' && !!body.fileId &&
-          typeof body.fileNumber === 'string' && !!body.fileNumber &&
-          typeof body.clientId === 'string' && !!body.clientId &&
-          typeof body.contactPersonId === 'string' && !!body.contactPersonId;
+        const identityValid = typeof body.fileNumber === 'string' && !!body.fileNumber &&
+          typeof body.clientId === 'string' && !!body.clientId;
         if (!identityValid || chargeType !== 'TAX') return send(res, 400, { error: 'Invalid declaration tax payment confirmation' });
 
         if (body.action === 'REPORT_PAID') {
           if (!['contact_person', 'documentation_officer'].includes(actor.role) || user.id !== body.contactPersonId ||
+              typeof body.fileId !== 'string' || !body.fileId || typeof body.contactPersonId !== 'string' || !body.contactPersonId ||
               (actor.role === 'contact_person' && user.clientId !== body.clientId)) {
             return send(res, 403, { error: 'Only the assigned client contact can report this payment' });
           }
@@ -232,7 +231,6 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
           const existing = db.prepare(`SELECT * FROM client_declaration_payments
             WHERE file_number=? AND client_id=? AND charge_type='TAX'`).get(body.fileNumber, body.clientId);
           if (!existing) return send(res, 404, { error: 'No client tax payment is awaiting confirmation for this file' });
-          if (existing.file_id !== body.fileId || existing.contact_person_id !== body.contactPersonId) return send(res, 404, { error: 'Tax payment record does not match this shipment contact' });
           if (actor.role === 'declarant' && ![existing.requested_by, existing.assigned_declarant_id, existing.declaration_work_started_by].includes(user.id)) {
             return send(res, 403, { error: 'This tax payment is assigned to a different Declarant' });
           }

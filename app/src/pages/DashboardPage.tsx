@@ -156,8 +156,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       return;
     }
 
-    if (!file.clientId || !(file.contactPersonId || file.contactPerson?.id)) {
-      toast.error('This shipment is missing its client or contact assignment, so the tax confirmation cannot be shared.');
+    if (!file.clientId) {
+      toast.error('This shipment has no linked client record, so tax confirmation cannot be shared.');
       return;
     }
     try {
@@ -166,7 +166,6 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         fileId: file.id,
         fileNumber: file.fileNumber,
         clientId: file.clientId,
-        contactPersonId: file.contactPersonId || file.contactPerson!.id,
         chargeType: 'TAX',
       });
       applySharedDeclarationPayments([payment]);

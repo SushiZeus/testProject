@@ -331,10 +331,10 @@ export function applySharedDeclarationPayments(payments: SharedDeclarationPaymen
 
 export async function publishSharedDeclarationPayment(input: {
   action: 'REPORT_PAID' | 'CONFIRM_TAX';
-  fileId: string;
+  fileId?: string;
   fileNumber: string;
   clientId: string;
-  contactPersonId: string;
+  contactPersonId?: string;
   chargeType: 'TAX';
   requestedBy?: string;
   assignedDeclarantId?: string;

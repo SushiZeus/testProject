@@ -1,5 +1,10 @@
 # Project change log
 
+## 2026-11-30 · TAX REFLECTED cross-browser authorization fix
+
+- Removed the incorrect requirement that a Declarant's local browser file ID and contact ID exactly match the shared payment record created from the Documentation Officer's browser. Shared payments are keyed by shipment number and client; the server still enforces Declarant/Manager role and the record's assigned Declarant.
+- This resolves the case where the dashboard correctly displayed `TAX REFLECTED` for the assigned Declarant but the button action was rejected because different browser-local shipment IDs did not match.
+
 ## 2026-11-30 · Shared declaration tax payment status
 
 - Added a server-backed declaration payment record in the local ERP account database. Contact Person and Documentation Officer client-tax payment reports now persist across browsers instead of only changing that user's local storage.
