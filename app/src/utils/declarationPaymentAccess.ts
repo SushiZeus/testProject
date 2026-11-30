@@ -10,8 +10,13 @@ export function isDeclarationPaymentContact(
 ): boolean {
   if (!user) return false;
 
-  // Keep support for legacy files that explicitly assign a Contact Person.
-  if (user.role === 'contact_person' && (file.contactPersonId === user.id || file.contactPerson?.id === user.id)) return true;
+  // An explicitly selected file Contact Person owns payer selection for every
+  // transport mode, even when their account's department role is Declarant.
+  const assignedContactId = file.contactPersonId || file.contactPerson?.id;
+  if (assignedContactId) return assignedContactId === user.id;
+
+  // Keep the older role-based fallback for shipments without an assigned
+  // Contact Person.
 
   if (file.transportMode === 'AIR' && user.role === 'documentation_officer') {
     return file.createdBy === user.id || file.contactPersonId === user.id;
@@ -26,9 +31,10 @@ export function isDeclarationPaymentContact(
 
 /** Selects who should receive payer-choice/proof notifications for this shipment. */
 export function getDeclarationPaymentContactIds(file: ShipmentFile, requestedBy?: string): string[] {
+  const assignedContactId = file.contactPersonId || file.contactPerson?.id;
+  if (assignedContactId) return [assignedContactId];
+
   const ids = new Set<string>();
-  if (file.contactPersonId) ids.add(file.contactPersonId);
-  if (file.contactPerson?.id) ids.add(file.contactPerson.id);
 
   if (file.transportMode === 'AIR') {
     if (file.createdBy) ids.add(file.createdBy);
