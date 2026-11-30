@@ -30,6 +30,7 @@ import { usePettyCashStore } from '@/store/pettyCashStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
 import { getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
 import { getUserCategory } from '@/utils/userCategory';
+import { toast } from 'sonner';
 
 interface StatCardProps {
   title: string;
@@ -140,8 +141,34 @@ interface DashboardPageProps {
 
 export function DashboardPage({ navigate }: DashboardPageProps) {
   const { user } = useAuthStore();
-  const { files } = useFileStore();
+  const { files, updateFileStatus } = useFileStore();
   const { requests: pettyCashRequests } = usePettyCashStore();
+
+  const confirmTaxReflected = (fileId: string) => {
+    if (!user) return;
+    const file = files.find((candidate) => candidate.id === fileId);
+    const flow = file?.taxPaymentFlow;
+    const isAssignedDeclarant = user.role === 'declarant' && !!file && (
+      flow?.requestedBy === user.id || file.assignedDeclarantId === user.id || file.declarationWorkStartedBy === user.id
+    );
+    if (!file || !flow || (user.role !== 'declaration_manager' && !isAssignedDeclarant) || !isDeclarationClientPaymentAwaitingConfirmation(flow)) {
+      toast.error('This tax request is no longer awaiting your confirmation');
+      return;
+    }
+
+    const confirmedAt = new Date();
+    const wharfagePaid = file.transportMode !== 'SEA' || !!file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID';
+    const nextStatus = wharfagePaid
+      ? 'TAXES_PAID'
+      : file.wharfageDocumentUrl ? 'WAITING_FOR_WHARFAGE_PAYMENT' : 'WAITING_FOR_WHARFAGE_CHARGES';
+    updateFileStatus(file.id, nextStatus, user.id, {
+      taxPaymentFlow: { ...flow, status: 'PAID' },
+      taxPaymentConfirmed: true,
+      taxPaymentConfirmedAt: confirmedAt,
+      ...(wharfagePaid ? { taxesPaidAt: confirmedAt } : {}),
+    });
+    toast.success('Tax payment reflected. Shipment status updated.');
+  };
   const scopedFiles = useMemo(() => user?.role === 'contact_person'
     ? files.filter((file) => file.contactPersonId === user.id && file.clientId === user.clientId)
     : user?.role === 'customer'
@@ -989,7 +1016,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
   });
   const approvalTasks = useMemo(() => {
     if (!user) return [];
-    const tasks: Array<{ id: string; title: string; fileId?: string; fileNumber?: string; description: string; status: string; route: AppRoute; createdAt: Date | string }> = [];
+    const tasks: Array<{ id: string; title: string; fileId?: string; fileNumber?: string; description: string; status: string; route: AppRoute; action?: 'tax-reflected'; createdAt: Date | string }> = [];
     const actionFiles = ['contact_person', 'customer'].includes(user.role) ? scopedFiles : files;
     const pettyCashStatuses: Record<string, string[]> = {
       hr_manager: ['PENDING_HR_APPROVAL'],
@@ -1079,6 +1106,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       declarationStages.filter(({ label }) => label !== 'Wharfage' || file.transportMode === 'SEA').forEach(({ label, flowKey }) => {
         const flow = file[flowKey];
         if (!flow?.status) return;
+        if (label === 'Taxes' && file.taxPaymentConfirmed) return;
         const flowStatus = isDeclarationClientPaymentAwaitingConfirmation(flow) ? 'CLIENT_PROOF_SUBMITTED' : flow.status;
         const isOwner = flow.requestedBy === user.id;
         const isAssignedDeclarant = user.role === 'declarant' && (
@@ -1109,6 +1137,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           description: action,
           status: flowStatus === 'CLIENT_PROOF_SUBMITTED' ? 'AWAITING DECLARANT CONFIRMATION' : flowStatus.replace(/_/g, ' '),
           route: 'files/:id',
+          action: label === 'Taxes' && flowStatus === 'CLIENT_PROOF_SUBMITTED' ? 'tax-reflected' : undefined,
           createdAt: flow.requestedAt || file.updatedAt,
         });
       });
@@ -1301,9 +1330,16 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
                 <p className="break-words text-sm text-slate-600">{task.description}</p>
                 <Badge variant="secondary" className="mt-2">{task.status}</Badge>
               </div>
-              <Button size="sm" onClick={() => navigate(task.route, task.fileId ? { id: task.fileId } : undefined)}>
-                Review request <ArrowRight className="ml-2 h-4 w-4" />
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {task.action === 'tax-reflected' && task.fileId && (
+                  <Button size="sm" className="bg-green-600 text-white hover:bg-green-700" onClick={() => confirmTaxReflected(task.fileId!)}>
+                    <CheckCircle className="mr-2 h-4 w-4" />TAX REFLECTED
+                  </Button>
+                )}
+                <Button size="sm" variant={task.action === 'tax-reflected' ? 'outline' : 'default'} onClick={() => navigate(task.route, task.fileId ? { id: task.fileId } : undefined)}>
+                  Review request <ArrowRight className="ml-2 h-4 w-4" />
+                </Button>
+              </div>
             </div>
           )) : <p className="text-sm text-slate-500">No approvals or requests are waiting for your action.</p>}
         </CardContent>

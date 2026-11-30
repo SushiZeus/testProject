@@ -272,6 +272,12 @@
 - Confirmation updates the payment flags and file status, and the tax status no longer remains stale after payment. Removed the misleading generic Finance notification for tax stages that are assigned to another actor.
 - TypeScript and Vite production build passed. Local-only change; no Netlify deployment.
 
+## 2026-11-30 · Dashboard tax reflection action
+
+- Added a green **TAX REFLECTED** button to the dashboard action item for client tax confirmations, available to the assigned Declarant and Declaration Manager.
+- The action confirms the tax flow and payment timestamp, then moves AIR files to `TAXES_PAID` or SEA files to the remaining Wharfage stage if Wharfage is still outstanding.
+- TypeScript and Vite production build passed. Local-only change; no Netlify deployment.
+
 ## Earlier project history
 
 See the repository's Git commit history for prior code changes. This file records concise handoff summaries; it does not replace Git diffs or commits.
