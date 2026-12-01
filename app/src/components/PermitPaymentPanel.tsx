@@ -82,6 +82,20 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     }
   };
 
+  const persistSharedPermitFlow = async (permitId: string | undefined, nextFlow: ShipmentChargePaymentFlow) => {
+    if (!file.clientId) return;
+    const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
+    await publishSharedPermitPayerRequest({
+      action: 'UPDATE_FLOW',
+      ...(nextFlow.sharedRequestId ? { id: nextFlow.sharedRequestId } : {}),
+      fileNumber: file.fileNumber,
+      clientId: file.clientId,
+      permitName: permit?.name || 'Permit',
+      status: nextFlow.status || 'PENDING_CONTACT_PERSON',
+      flow: nextFlow,
+    });
+  };
+
   const selectPayer = async (permitId: string | undefined, payer: 'CLIENT' | 'OFFICE') => {
     if (!user || !isDeclarationPaymentContact(user, file, (permitId ? permits.find((item) => item.id === permitId)?.paymentFlow : file.permitPaymentFlow)?.requestedBy)) return;
     const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
@@ -117,6 +131,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     try {
       const proof = proofFiles[key] ? await uploadProof(proofFiles[key]!, name) : undefined;
       const nextFlow: ShipmentChargePaymentFlow = { ...flow, payer: 'CLIENT', status: 'CLIENT_PROOF_SUBMITTED', clientPaidAt: new Date(), ...(proof ? { clientPaymentProofUrl: proof.fileUrl } : {}) };
+      await persistSharedPermitFlow(permitId, nextFlow);
       savePermitFlow(permitId, nextFlow);
       notifyPermitsClerk(`${name} client payment for ${file.fileNumber} was reported. Confirm the payment is reflected.`);
       setProofFiles((current) => ({ ...current, [key]: null }));
@@ -126,13 +141,19 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     }
   };
 
-  const confirmClientPaid = (permitId: string | undefined) => {
+  const confirmClientPaid = async (permitId: string | undefined) => {
     if (!user || user.role !== 'permits_clerk') return;
     const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
     const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
     if (flow.status !== 'CLIENT_PROOF_SUBMITTED') return;
     const now = new Date();
     const nextFlow: ShipmentChargePaymentFlow = { ...flow, status: 'PAID' };
+    try {
+      await persistSharedPermitFlow(permitId, nextFlow);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not sync the permit payment confirmation');
+      return;
+    }
     const paidPermits = permitRequirements.map((item) => item.id === permitId ? { ...item, paymentFlow: nextFlow, paidAt: now, paidBy: user.id } : item);
     const allInvoicePermitsPaid = paidPermits.filter((item) => !!item.invoiceUrl).every((item) => !!item.paidAt || item.id === permitId);
     const nextFileStatus = !permitId || allInvoicePermitsPaid ? 'PERMIT_PAYMENTS_DONE' : file.status;
@@ -142,7 +163,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
     toast.success('Permit payment reflected and confirmed.');
   };
 
-  const reviewOfficeRequest = (permitId: string | undefined, stage: 'operations' | 'coo', approve: boolean) => {
+  const reviewOfficeRequest = async (permitId: string | undefined, stage: 'operations' | 'coo', approve: boolean) => {
     if (!user) return;
     const permit = permitId ? permits.find((item) => item.id === permitId) : undefined;
     const flow = (permitId ? permit?.paymentFlow : file.permitPaymentFlow) || {};
@@ -155,6 +176,12 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
       status: approve ? stage === 'operations' ? 'OFFICE_PENDING_COO' : 'OFFICE_PENDING_FINANCE' : 'REJECTED',
       ...(stage === 'operations' ? { operationsComment: comment, operationsReviewedBy: user.id, operationsReviewedAt: new Date() } : { cooComment: comment, cooReviewedBy: user.id, cooReviewedAt: new Date() }),
     };
+    try {
+      await persistSharedPermitFlow(permitId, nextFlow);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not sync the permit approval');
+      return;
+    }
     savePermitFlow(permitId, nextFlow);
     if (approve && stage === 'operations') notifyRole('coo', 'Permit payment request · COO review', `Operations Manager approved office payment for ${permit?.name || 'Permit'} on ${file.fileNumber}.`);
     else if (approve) notifyRole('finance_manager', 'Permit payment request · Finance review', `COO approved office payment for ${permit?.name || 'Permit'} on ${file.fileNumber}.`);
@@ -274,6 +301,7 @@ export function PermitPaymentPanel({ file }: PermitPaymentPanelProps) {
         : permitId && allPaid && file.status === 'WAITING_FOR_PERMIT_PAYMENTS'
           ? 'PERMIT_PAYMENTS_DONE'
           : file.status;
+      await persistSharedPermitFlow(permitId, nextFlow);
       if (action === 'paid') recordTreasuryEntry({ sourceKey: `permit:${file.id}:${key}`, source: source as FundingSource, direction: 'OUT', amount, description: `${permitName} permit · ${file.fileNumber}`, fileId: file.id, recordedBy: user.id });
       updateFileStatus(file.id, nextFileStatus, user.id, {
         ...(permitId ? { requiredPermits: nextPermits } : { permitPaymentFlow: legacyFlow }),

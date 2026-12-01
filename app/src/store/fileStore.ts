@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { 
   ShipmentFile, FileStatus, Client, ShippingDocument, 
-  DocumentType, ShipmentType, ServiceType, TransportMode, ActivityLog 
+  DocumentType, ShipmentType, ServiceType, TransportMode, ActivityLog, ShipmentChargePaymentFlow 
 } from '@/types';
 import { 
   mockShipmentFiles, mockClients, mockActivityLogs, 
@@ -49,6 +49,7 @@ export interface SharedPermitPayerRequest {
   payer?: 'CLIENT' | 'OFFICE';
   created_at: string;
   updated_at: string;
+  flow?: ShipmentChargePaymentFlow;
 }
 
 const sharedChargeFields = {
@@ -223,6 +224,7 @@ let permitPayerRequestSyncRunning = false;
 export async function publishSharedPermitPayerRequest(input:
   | { action: 'CREATE'; id: string; fileId: string; fileNumber: string; clientId: string; contactPersonId: string; permitName: string }
   | { action: 'SELECT_PAYER'; id?: string; fileNumber: string; clientId: string; permitName: string; payer: 'CLIENT' | 'OFFICE' }
+  | { action: 'UPDATE_FLOW'; id?: string; fileNumber: string; clientId: string; permitName: string; status: string; flow: ShipmentChargePaymentFlow }
 ) {
   return accountRequest<{ request?: SharedPermitPayerRequest; ok?: boolean; status?: string; payer?: 'CLIENT' | 'OFFICE' }>('permit-payer-requests', input);
 }
@@ -284,11 +286,51 @@ export async function syncSharedPermitPayerRequests(user: { id: string; role: st
           if (file.permitPaymentFlow?.sharedRequestId !== requestId) savePermitRequestId(file.id, undefined, requestId);
         }
       }
-      return;
     }
 
     const response = await accountRequest<{ requests: SharedPermitPayerRequest[] }>('permit-payer-requests');
-    if (!response.requests.length || typeof window === 'undefined') return;
+    if (typeof window === 'undefined') return;
+    let changed = false;
+    const files = state.files.map((file) => {
+      let next = file;
+      response.requests.filter((request) => request.file_number === file.fileNumber && request.client_id === file.clientId)
+        .forEach((request) => {
+          const permit = next.requiredPermits?.find((item) => item.name === request.permit_name);
+          const flow = { ...(permit?.paymentFlow || next.permitPaymentFlow || {}), ...(request.flow || {}), sharedRequestId: request.id, payer: request.payer || request.flow?.payer, status: request.status } as ShipmentChargePaymentFlow;
+          if (permit) {
+            const alreadyApplied = permit.paymentFlow?.sharedRequestId === request.id && permit.paymentFlow?.status === request.status &&
+              JSON.stringify(permit.paymentFlow) === JSON.stringify(flow) && (request.status !== 'PAID' || !!permit.paidAt);
+            if (alreadyApplied) return;
+            const paidAt = request.status === 'PAID'
+              ? new Date(String(flow.financePaidAt || flow.cashierPaidAt || flow.clientPaidAt || request.updated_at))
+              : permit.paidAt;
+            const requiredPermits = next.requiredPermits?.map((item) => item.id === permit.id ? {
+              ...item, paymentFlow: flow, ...(request.status === 'PAID' ? { paidAt, paidBy: flow.financePaidBy || flow.cashierPaidBy || request.contact_person_id } : {}),
+            } : item);
+            const invoicePermits = requiredPermits?.filter((item) => !!item.invoiceUrl) || [];
+            const allPermitInvoicesPaid = invoicePermits.length > 0 && invoicePermits.every((item) => !!item.paidAt || item.paymentFlow?.status === 'PAID');
+            next = {
+              ...next,
+              requiredPermits,
+              ...(request.status === 'PAID' && allPermitInvoicesPaid && next.status === 'WAITING_FOR_PERMIT_PAYMENTS'
+                ? { status: 'PERMIT_PAYMENTS_DONE' as const, permitPaymentsDoneAt: paidAt }
+                : {}),
+            };
+            changed = true;
+          } else if (request.permit_name === 'Permit' && next.permitInvoiceUrl) {
+            if (next.permitPaymentFlow?.sharedRequestId === request.id && next.permitPaymentFlow?.status === request.status && JSON.stringify(next.permitPaymentFlow) === JSON.stringify(flow)) return;
+            next = { ...next, permitPaymentFlow: flow, ...(request.status === 'PAID' ? { permitPaymentsDoneAt: new Date(String(flow.financePaidAt || flow.cashierPaidAt || flow.clientPaidAt || request.updated_at)), status: 'PERMIT_PAYMENTS_DONE' as const } : {}) };
+            changed = true;
+          }
+        });
+      return next;
+    });
+    if (changed) {
+      state = { ...state, files };
+      notify();
+    }
+
+    if (!response.requests.length) return;
     const storageKey = `seenPermitPayerRequests:${user.id}`;
     let priorSeen: string[] = [];
     try { priorSeen = JSON.parse(localStorage.getItem(storageKey) || '[]'); } catch { /* Reset a corrupted local notification cursor. */ }
@@ -296,16 +338,30 @@ export async function syncSharedPermitPayerRequests(user: { id: string; role: st
     const { useNotificationStore } = await import('@/store/notificationStore');
     const { addNotification } = useNotificationStore.getState();
     response.requests.forEach((request) => {
-      if (seen.has(request.id)) return;
+      const eventKey = `${request.id}:${request.status}`;
+      if (seen.has(eventKey)) return;
+      const messages: Record<string, [string, string, 'info' | 'warning' | 'success']> = {
+        PENDING_CONTACT_PERSON: ['Permit payment · payer selection required', `Select whether the office or client will pay the ${request.permit_name} permit invoice for ${request.file_number}.`, 'warning'],
+        CLIENT_PAYMENT_PENDING: ['Permit payment · client payment pending', `The client payment is pending for ${request.permit_name} permit on ${request.file_number}.`, 'info'],
+        CLIENT_PROOF_SUBMITTED: ['Permit payment · reflect client payment', `The Contact Person reported payment for ${request.permit_name} permit on ${request.file_number}. Confirm it is reflected.`, 'warning'],
+        OFFICE_PENDING_OPERATIONS: ['Permit payment · Operations approval', `Review the office payment request for ${request.permit_name} permit on ${request.file_number}.`, 'warning'],
+        OFFICE_PENDING_COO: ['Permit payment · COO approval', `Review the office payment request for ${request.permit_name} permit on ${request.file_number}.`, 'warning'],
+        OFFICE_PENDING_FINANCE: ['Permit payment · Finance processing', `Process the approved office payment for ${request.permit_name} permit on ${request.file_number}.`, 'warning'],
+        OFFICE_ON_QUEUE: ['Permit payment · queued', `${request.permit_name} permit on ${request.file_number} is queued for Finance payment.`, 'info'],
+        OFFICE_READY_FOR_CASHIER: ['Permit payment · Cashier action required', `Finance approved cashier payment for ${request.permit_name} permit on ${request.file_number}.`, 'warning'],
+        PAID: ['Permit payment · confirmed', `${request.permit_name} permit payment for ${request.file_number} is confirmed.`, 'success'],
+        REJECTED: ['Permit payment · rejected', `The office payment request for ${request.permit_name} permit on ${request.file_number} was rejected.`, 'warning'],
+      };
+      const [title, message, type] = messages[request.status] || ['Permit payment update', `Permit payment for ${request.file_number} has been updated.`, 'info'];
       addNotification({
         userId: user.id,
-        title: 'Permit payment · payer selection required',
-        message: `Select whether the office or client will pay the ${request.permit_name} permit invoice for ${request.file_number}.`,
-        type: 'warning',
+        title,
+        message,
+        type,
         fileId: request.file_id,
         link: `/files/${request.file_id}`,
       });
-      seen.add(request.id);
+      seen.add(eventKey);
     });
     localStorage.setItem(storageKey, JSON.stringify([...seen]));
   } finally {

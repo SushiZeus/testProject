@@ -51,12 +51,15 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
       client_id TEXT NOT NULL, contact_person_id TEXT NOT NULL,
       permit_name TEXT NOT NULL, requested_by TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'PENDING_CONTACT_PERSON', payer TEXT,
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+      flow_json TEXT NOT NULL DEFAULT '{}'
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
       expires_at TEXT NOT NULL
     );`);
+  const permitColumns = new Set(db.prepare('PRAGMA table_info(permit_payer_requests)').all().map((column) => column.name));
+  if (!permitColumns.has('flow_json')) db.exec("ALTER TABLE permit_payer_requests ADD COLUMN flow_json TEXT NOT NULL DEFAULT '{}'");
   const findEmail = db.prepare('SELECT * FROM accounts WHERE email = ?');
   const findId = db.prepare('SELECT * FROM accounts WHERE id = ?');
   const insert = db.prepare(`INSERT INTO accounts
@@ -150,9 +153,19 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
         return send(res, 200, { users });
       }
       if (path === '/api/accounts/permit-payer-requests' && method === 'GET') {
-        const requests = db.prepare(`SELECT id,file_id,file_number,client_id,contact_person_id,permit_name,
-          requested_by,status,payer,created_at,updated_at FROM permit_payer_requests
-          WHERE contact_person_id=? AND status='PENDING_CONTACT_PERSON' ORDER BY created_at DESC`).all(actor.id);
+        const role = actor.role;
+        const clientId = safeUser(actor).clientId || '';
+        const visibleStatuses = {
+          operations_manager: ['OFFICE_PENDING_OPERATIONS', 'PAID', 'REJECTED'],
+          coo: ['OFFICE_PENDING_COO', 'OFFICE_PENDING_FINANCE', 'PAID', 'REJECTED'],
+          finance_manager: ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID', 'REJECTED'],
+          cashier: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID', 'REJECTED'],
+        }[role] || [];
+        let requests = db.prepare('SELECT * FROM permit_payer_requests ORDER BY updated_at DESC').all();
+        if (role === 'customer') requests = requests.filter((request) => request.client_id === clientId);
+        else if (visibleStatuses.length) requests = requests.filter((request) => request.contact_person_id === actor.id || request.requested_by === actor.id || visibleStatuses.includes(request.status));
+        else requests = requests.filter((request) => request.contact_person_id === actor.id || request.requested_by === actor.id);
+        requests = requests.map(({ flow_json, ...request }) => ({ ...request, flow: JSON.parse(flow_json || '{}') }));
         return send(res, 200, { requests });
       }
       if (path === '/api/accounts/permit-payer-requests' && method === 'POST') {
@@ -191,7 +204,47 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
           const status = payer === 'CLIENT' ? 'CLIENT_PAYMENT_PENDING' : 'OFFICE_PENDING_OPERATIONS';
           db.prepare('UPDATE permit_payer_requests SET status=?,payer=?,updated_at=? WHERE id=?')
             .run(status, payer, now(), existing.id);
-          return send(res, 200, { ok: true, status, payer });
+          const currentFlow = JSON.parse(existing.flow_json || '{}');
+          const flow = { ...currentFlow, payer, status };
+          db.prepare('UPDATE permit_payer_requests SET flow_json=? WHERE id=?').run(JSON.stringify(flow), existing.id);
+          return send(res, 200, { ok: true, status, payer, flow });
+        }
+        if (body.action === 'UPDATE_FLOW') {
+          const existing = typeof body.id === 'string'
+            ? db.prepare('SELECT * FROM permit_payer_requests WHERE id=?').get(body.id)
+            : typeof body.fileNumber === 'string' && typeof body.clientId === 'string' && typeof body.permitName === 'string'
+              ? db.prepare('SELECT * FROM permit_payer_requests WHERE file_number=? AND client_id=? AND permit_name=? ORDER BY updated_at DESC LIMIT 1').get(body.fileNumber, body.clientId, body.permitName)
+              : undefined;
+          if (!existing || !body.flow || typeof body.flow !== 'object' || typeof body.status !== 'string') return send(res, 400, { error: 'Invalid permit workflow update' });
+          const currentStatus = existing.status;
+          const nextStatus = body.status;
+          const transitions = {
+            PENDING_CONTACT_PERSON: { contact_person: ['CLIENT_PAYMENT_PENDING', 'OFFICE_PENDING_OPERATIONS'] },
+            CLIENT_PAYMENT_PENDING: { contact_person: ['CLIENT_PROOF_SUBMITTED'] },
+            CLIENT_PROOF_SUBMITTED: { permits_clerk: ['PAID'] },
+            OFFICE_PENDING_OPERATIONS: { operations_manager: ['OFFICE_PENDING_COO', 'REJECTED'] },
+            OFFICE_PENDING_COO: { coo: ['OFFICE_PENDING_FINANCE', 'REJECTED'] },
+            OFFICE_PENDING_FINANCE: { finance_manager: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID'] },
+            OFFICE_ON_QUEUE: { finance_manager: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID'] },
+            OFFICE_READY_FOR_CASHIER: { cashier: ['PAID'] },
+            PAID: { finance_manager: ['PAID'], cashier: ['PAID'] },
+          };
+          const assignedContact = actor.id === existing.contact_person_id;
+          const assignedPermitsClerk = actor.id === existing.requested_by || requireRole(actor, ['administrator']);
+          const effectiveRole = assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(currentStatus) ? 'contact_person' : actor.role;
+          const allowed = transitions[currentStatus]?.[effectiveRole] || [];
+          if ((effectiveRole === 'contact_person' && !assignedContact) || (actor.role === 'permits_clerk' && !assignedPermitsClerk) || !allowed.includes(nextStatus)) {
+            return send(res, 403, { error: 'This permit workflow step is not assigned to your account or role' });
+          }
+          if (effectiveRole === 'contact_person' && body.flow.payer !== existing.payer && nextStatus !== 'CLIENT_PAYMENT_PENDING' && nextStatus !== 'OFFICE_PENDING_OPERATIONS') {
+            return send(res, 403, { error: 'Contact Person can only select the payer or report client payment' });
+          }
+          const updatedAt = now();
+          db.prepare('UPDATE permit_payer_requests SET status=?,payer=?,flow_json=?,updated_at=? WHERE id=?')
+            .run(nextStatus, body.flow.payer || existing.payer, JSON.stringify(body.flow), updatedAt, existing.id);
+          const request = db.prepare('SELECT * FROM permit_payer_requests WHERE id=?').get(existing.id);
+          const { flow_json, ...safeRequest } = request;
+          return send(res, 200, { request: { ...safeRequest, flow: JSON.parse(flow_json || '{}') } });
         }
         return send(res, 400, { error: 'Unknown permit payer request action' });
       }
