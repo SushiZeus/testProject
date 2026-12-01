@@ -358,8 +358,8 @@ export async function syncSharedPermitPayerRequests(user: { id: string; role: st
         title,
         message,
         type,
-        fileId: request.file_id,
-        link: `/files/${request.file_id}`,
+        ...(request.status === 'PENDING_CONTACT_PERSON' ? {} : { fileId: request.file_id }),
+        link: request.status === 'PENDING_CONTACT_PERSON' ? '/dashboard' : `/files/${request.file_id}`,
       });
       seen.add(eventKey);
     });

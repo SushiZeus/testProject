@@ -28,6 +28,7 @@ import { formatShipmentStatus, getShipmentDisplayStatus, getShipmentDisplayStatu
 import { isDeclarationPaymentContact } from '@/utils/declarationPaymentAccess';
 import { usePettyCashStore } from '@/store/pettyCashStore';
 import { ShipmentFileLink } from '@/components/ShipmentFileLink';
+import { PermitPayerApprovalInbox } from '@/components/PermitPayerApprovalInbox';
 import { getDeliveryDisplayStatus, isDeliveryWorkflowFile } from '@/utils/delivery';
 import { getUserCategory } from '@/utils/userCategory';
 import { toast } from 'sonner';
@@ -1068,6 +1069,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
       }
       const addPermitPaymentTask = (id: string, name: string, status: string, createdAt: Date, requestedBy?: string) => {
         const assignedContact = isDeclarationPaymentContact(user, file, requestedBy);
+        // The shared payer inbox below owns this step so it remains actionable
+        // even when this session has no local copy of the permit invoice.
+        if (assignedContact && status === 'PENDING_CONTACT_PERSON') return;
         const stage =
           (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(status)) ||
           (user.role === 'permits_clerk' && (file.assignedPermitsClerkId === user.id || requestedBy === user.id) && status === 'CLIENT_PROOF_SUBMITTED') ||
@@ -1316,6 +1320,8 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           />
         ))}
       </div>
+
+      {user && <PermitPayerApprovalInbox user={user} />}
 
       {user?.role !== 'delivery_clerk' && <Card>
         <CardHeader>
