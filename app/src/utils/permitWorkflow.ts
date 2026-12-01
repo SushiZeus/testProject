@@ -7,12 +7,14 @@ export const permitsReadyToProceed = (file: ShipmentFile) => {
   if (file.requiredPermits?.length) {
     return file.requiredPermits.every((permit) => {
       if (permit.permitAvailable === false || permit.invoiceUrl) {
-        return !!permit.paidAt || permit.paymentFlow?.status === 'PAID';
+        return permit.paymentFlow?.status === 'PAYMENT_REFLECTED' || permit.paymentFlow?.status === 'PAID' ||
+          (!!permit.paidAt && !permit.paymentFlow?.status);
       }
       return !!permit.permitUrl && !!permit.permitApprovedAt;
     });
   }
-  return file.status === 'PERMIT_PAYMENTS_DONE' || !!file.permitPaymentsDoneAt || file.permitPaymentFlow?.status === 'PAID';
+  return file.status === 'PERMIT_PAYMENTS_DONE' || !!file.permitPaymentsDoneAt ||
+    file.permitPaymentFlow?.status === 'PAYMENT_REFLECTED' || file.permitPaymentFlow?.status === 'PAID';
 };
 
 export const permitsAlreadyCompleted = (file: ShipmentFile) =>

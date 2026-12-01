@@ -38,6 +38,8 @@ export type ShipmentChargePaymentStatus =
   | 'OFFICE_PENDING_FINANCE'
   | 'OFFICE_ON_QUEUE'
   | 'OFFICE_READY_FOR_CASHIER'
+  | 'OFFICE_PAYMENT_AWAITING_REFLECTION'
+  | 'PAYMENT_REFLECTED'
   | 'PAID'
   | 'REJECTED';
 
@@ -65,6 +67,8 @@ export interface ShipmentChargePaymentFlow {
   cashierPaymentProofUrl?: string;
   cashierPaidBy?: string;
   cashierPaidAt?: Date;
+  paymentReflectedBy?: string;
+  paymentReflectedAt?: Date;
   operationsPaymentConfirmedBy?: string;
   operationsPaymentConfirmedAt?: Date;
 }

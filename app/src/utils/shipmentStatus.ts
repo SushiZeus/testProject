@@ -4,7 +4,7 @@ import { isDeliveryWorkflowFile } from '@/utils/delivery';
 const shipmentStatusLabels: Record<string, string> = {
   DECLARATION_DONE: 'Declaration Completed',
   OPERATIONS_DONE: 'Operations Completed',
-  PERMITS_DONE: 'Permits Complete',
+  PERMITS_DONE: 'Permits Completed',
   WAITING_FOR_DECLARANT_CONFIRMATION: 'Awaiting confirmation by Declarant',
 };
 
@@ -195,11 +195,12 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
   if (file.wharfagePaymentConfirmed || file.wharfagePaymentFlow?.status === 'PAID') addStatus('WHARFAGE_PAID');
 
   const permitPaymentStage = (status?: string) => {
-    if (!status || status === 'PAID') return undefined;
+    if (!status || status === 'PAID' || status === 'PAYMENT_REFLECTED') return undefined;
     const stages: Record<string, string> = {
       PENDING_CONTACT_PERSON: 'PENDING CONTACT PERSON',
       CLIENT_PAYMENT_PENDING: 'WAITING FOR CLIENT PAYMENT',
       CLIENT_PROOF_SUBMITTED: 'AWAITING PERMITS CLERK CONFIRMATION',
+      OFFICE_PAYMENT_AWAITING_REFLECTION: 'AWAITING PERMITS CLERK REFLECTION',
       OFFICE_PENDING_OPERATIONS: 'PENDING OPERATIONS MANAGER',
       OFFICE_PENDING_COO: 'PENDING COO',
       OFFICE_PENDING_FINANCE: 'PENDING FINANCE MANAGER',
@@ -210,7 +211,7 @@ export function getShipmentDisplayStatuses(file: ShipmentStatusFields): string[]
     return stages[status] || status.replaceAll('_', ' ');
   };
   const permitFlows = (file.requiredPermits || [])
-    .filter((permit) => !!permit.invoiceUrl && !permit.paidAt)
+    .filter((permit) => !!permit.invoiceUrl && (!permit.paidAt || ['CLIENT_PROOF_SUBMITTED', 'OFFICE_PAYMENT_AWAITING_REFLECTION'].includes(permit.paymentFlow?.status || '')))
     .map((permit) => ({ name: permit.name, status: permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON' }));
   if (!permitFlows.length && file.permitInvoiceUrl && file.status !== 'PERMIT_PAYMENTS_DONE' && file.permitPaymentFlow?.status !== 'PAID') {
     permitFlows.push({ name: 'Permit', status: file.permitPaymentFlow?.status || 'PENDING_CONTACT_PERSON' });
@@ -306,6 +307,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
     const next = status === 'PENDING_CONTACT_PERSON' ? 'Contact Person payer selection'
       : status === 'CLIENT_PAYMENT_PENDING' ? 'Contact Person client payment confirmation'
         : status === 'CLIENT_PROOF_SUBMITTED' ? 'Permits Clerk payment reflected confirmation'
+          : status === 'OFFICE_PAYMENT_AWAITING_REFLECTION' ? 'Permits Clerk payment reflected confirmation'
           : status === 'OFFICE_PENDING_OPERATIONS' ? 'Operations Manager approval'
             : status === 'OFFICE_PENDING_COO' ? 'COO approval'
               : status === 'OFFICE_PENDING_FINANCE' ? 'Finance Manager payment decision'
@@ -319,7 +321,7 @@ export function getShipmentPendingActions(file: ShipmentStatusFields): string[] 
   declarationAction('Tax', isDeclarationClientPaymentAwaitingConfirmation(file.taxPaymentFlow) ? 'CLIENT_PROOF_SUBMITTED' : file.taxPaymentFlow?.status);
   declarationAction('Wharfage', isDeclarationClientPaymentAwaitingConfirmation(file.wharfagePaymentFlow) ? 'CLIENT_PROOF_SUBMITTED' : file.wharfagePaymentFlow?.status);
   const permitActionFlows = (file.requiredPermits || [])
-    .filter((permit) => !!permit.invoiceUrl && !permit.paidAt)
+    .filter((permit) => !!permit.invoiceUrl && (!permit.paidAt || ['CLIENT_PROOF_SUBMITTED', 'OFFICE_PAYMENT_AWAITING_REFLECTION'].includes(permit.paymentFlow?.status || '')))
     .map((permit) => ({ name: permit.name, status: permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON' }));
   if (!permitActionFlows.length && file.permitInvoiceUrl && file.status !== 'PERMIT_PAYMENTS_DONE' && file.permitPaymentFlow?.status !== 'PAID') {
     permitActionFlows.push({ name: 'Permit', status: file.permitPaymentFlow?.status || 'PENDING_CONTACT_PERSON' });

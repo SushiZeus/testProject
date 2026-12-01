@@ -1071,10 +1071,9 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         const assignedContact = isDeclarationPaymentContact(user, file, requestedBy);
         // The shared payer inbox below owns this step so it remains actionable
         // even when this session has no local copy of the permit invoice.
-        if (assignedContact && status === 'PENDING_CONTACT_PERSON') return;
+        if (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(status)) return;
         const stage =
-          (assignedContact && ['PENDING_CONTACT_PERSON', 'CLIENT_PAYMENT_PENDING'].includes(status)) ||
-          (user.role === 'permits_clerk' && (file.assignedPermitsClerkId === user.id || requestedBy === user.id) && status === 'CLIENT_PROOF_SUBMITTED') ||
+          (user.role === 'permits_clerk' && (file.assignedPermitsClerkId === user.id || requestedBy === user.id) && ['CLIENT_PROOF_SUBMITTED', 'OFFICE_PAYMENT_AWAITING_REFLECTION'].includes(status)) ||
           (user.role === 'operations_manager' && status === 'OFFICE_PENDING_OPERATIONS') ||
           (user.role === 'coo' && status === 'OFFICE_PENDING_COO') ||
           (user.role === 'finance_manager' && ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE'].includes(status)) ||
@@ -1088,6 +1087,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
           description: status === 'PENDING_CONTACT_PERSON' ? `${name} · Contact Person selects who pays`
             : status === 'CLIENT_PAYMENT_PENDING' ? `${name} · Contact Person reports client payment`
               : status === 'CLIENT_PROOF_SUBMITTED' ? `${name} · Permits Clerk confirms payment is reflected`
+                : status === 'OFFICE_PAYMENT_AWAITING_REFLECTION' ? `${name} · Permits Clerk confirms office payment is reflected`
                 : status === 'OFFICE_PENDING_OPERATIONS' ? `${name} · Operations Manager review`
                   : status === 'OFFICE_PENDING_COO' ? `${name} · COO review`
                     : status === 'OFFICE_ON_QUEUE' && user.role === 'cashier' ? `${name} · Queued; Finance Manager release required`
@@ -1099,7 +1099,7 @@ export function DashboardPage({ navigate }: DashboardPageProps) {
         });
       };
 
-      (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && !permit.paidAt).forEach((permit) => {
+      (file.requiredPermits || []).filter((permit) => !!permit.invoiceUrl && (!permit.paidAt || ['CLIENT_PROOF_SUBMITTED', 'OFFICE_PAYMENT_AWAITING_REFLECTION'].includes(permit.paymentFlow?.status || ''))).forEach((permit) => {
         addPermitPaymentTask(permit.id, permit.name, permit.paymentFlow?.status || 'PENDING_CONTACT_PERSON', permit.invoiceUploadedAt || file.updatedAt, permit.paymentFlow?.requestedBy);
       });
 

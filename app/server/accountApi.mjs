@@ -54,6 +54,15 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
       created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
       flow_json TEXT NOT NULL DEFAULT '{}'
     );
+    CREATE TABLE IF NOT EXISTS permit_completions (
+      id TEXT PRIMARY KEY, file_id TEXT NOT NULL, file_number TEXT NOT NULL,
+      client_id TEXT NOT NULL, completed_by TEXT NOT NULL, completed_at TEXT NOT NULL,
+      UNIQUE(file_number,client_id)
+    );
+    CREATE TABLE IF NOT EXISTS permit_request_proofs (
+      request_id TEXT PRIMARY KEY, proof_name TEXT NOT NULL, proof_mime TEXT NOT NULL,
+      proof_data BLOB NOT NULL, uploaded_by TEXT NOT NULL, uploaded_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL,
       expires_at TEXT NOT NULL
@@ -155,16 +164,9 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
       if (path === '/api/accounts/permit-payer-requests' && method === 'GET') {
         const role = actor.role;
         const clientId = safeUser(actor).clientId || '';
-        const visibleStatuses = {
-          operations_manager: ['OFFICE_PENDING_OPERATIONS', 'PAID', 'REJECTED'],
-          coo: ['OFFICE_PENDING_COO', 'OFFICE_PENDING_FINANCE', 'PAID', 'REJECTED'],
-          finance_manager: ['OFFICE_PENDING_FINANCE', 'OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID', 'REJECTED'],
-          cashier: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID', 'REJECTED'],
-        }[role] || [];
         let requests = db.prepare('SELECT * FROM permit_payer_requests ORDER BY updated_at DESC').all();
         if (role === 'customer') requests = requests.filter((request) => request.client_id === clientId);
-        else if (visibleStatuses.length) requests = requests.filter((request) => request.contact_person_id === actor.id || request.requested_by === actor.id || visibleStatuses.includes(request.status));
-        else requests = requests.filter((request) => request.contact_person_id === actor.id || request.requested_by === actor.id);
+        else if (['contact_person', 'documentation_officer', 'declarant'].includes(role)) requests = requests.filter((request) => request.contact_person_id === actor.id || request.requested_by === actor.id);
         requests = requests.map(({ flow_json, ...request }) => ({ ...request, flow: JSON.parse(flow_json || '{}') }));
         return send(res, 200, { requests });
       }
@@ -221,13 +223,15 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
           const transitions = {
             PENDING_CONTACT_PERSON: { contact_person: ['CLIENT_PAYMENT_PENDING', 'OFFICE_PENDING_OPERATIONS'] },
             CLIENT_PAYMENT_PENDING: { contact_person: ['CLIENT_PROOF_SUBMITTED'] },
-            CLIENT_PROOF_SUBMITTED: { permits_clerk: ['PAID'] },
+            CLIENT_PROOF_SUBMITTED: { permits_clerk: ['PAYMENT_REFLECTED'] },
             OFFICE_PENDING_OPERATIONS: { operations_manager: ['OFFICE_PENDING_COO', 'REJECTED'] },
             OFFICE_PENDING_COO: { coo: ['OFFICE_PENDING_FINANCE', 'REJECTED'] },
-            OFFICE_PENDING_FINANCE: { finance_manager: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID'] },
-            OFFICE_ON_QUEUE: { finance_manager: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID'] },
-            OFFICE_READY_FOR_CASHIER: { cashier: ['PAID'] },
-            PAID: { finance_manager: ['PAID'], cashier: ['PAID'] },
+            OFFICE_PENDING_FINANCE: { finance_manager: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID', 'OFFICE_PAYMENT_AWAITING_REFLECTION'] },
+            OFFICE_ON_QUEUE: { finance_manager: ['OFFICE_ON_QUEUE', 'OFFICE_READY_FOR_CASHIER', 'PAID', 'OFFICE_PAYMENT_AWAITING_REFLECTION'] },
+            OFFICE_READY_FOR_CASHIER: { cashier: ['PAID', 'OFFICE_PAYMENT_AWAITING_REFLECTION'] },
+            OFFICE_PAYMENT_AWAITING_REFLECTION: { finance_manager: ['OFFICE_PAYMENT_AWAITING_REFLECTION'], cashier: ['OFFICE_PAYMENT_AWAITING_REFLECTION'], permits_clerk: ['PAYMENT_REFLECTED'] },
+            PAID: { finance_manager: ['PAID'], cashier: ['PAID'], permits_clerk: ['PAYMENT_REFLECTED'] },
+            PAYMENT_REFLECTED: { finance_manager: ['PAYMENT_REFLECTED'], cashier: ['PAYMENT_REFLECTED'], permits_clerk: ['PAYMENT_REFLECTED'] },
           };
           const assignedContact = actor.id === existing.contact_person_id;
           const assignedPermitsClerk = actor.id === existing.requested_by || requireRole(actor, ['administrator']);
@@ -247,6 +251,62 @@ export function createAccountApi({ dbPath, seedUsers = [], seedCredentials = [] 
           return send(res, 200, { request: { ...safeRequest, flow: JSON.parse(flow_json || '{}') } });
         }
         return send(res, 400, { error: 'Unknown permit payer request action' });
+      }
+      if (path === '/api/accounts/permit-payer-proofs' && method === 'POST') {
+        const body = await readBody(req, 15_000_000);
+        const request = typeof body.requestId === 'string'
+          ? db.prepare('SELECT * FROM permit_payer_requests WHERE id=?').get(body.requestId)
+          : undefined;
+        const match = typeof body.dataUrl === 'string' && body.dataUrl.match(/^data:(application\/pdf|application\/msword|application\/vnd\.openxmlformats-officedocument\.wordprocessingml\.document|image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if (!request || request.contact_person_id !== actor.id || request.status !== 'CLIENT_PAYMENT_PENDING' || !match) {
+          return send(res, 403, { error: 'Payment proof can only be attached by the assigned Contact Person while client payment is pending' });
+        }
+        const proofData = Buffer.from(match[2], 'base64');
+        if (!proofData.length || proofData.length > 10_000_000) return send(res, 413, { error: 'Payment proof must be smaller than 10 MB' });
+        const proofName = String(body.fileName || 'permit-payment-proof').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+        db.prepare(`INSERT INTO permit_request_proofs (request_id,proof_name,proof_mime,proof_data,uploaded_by,uploaded_at)
+          VALUES (?,?,?,?,?,?) ON CONFLICT(request_id) DO UPDATE SET proof_name=excluded.proof_name,
+          proof_mime=excluded.proof_mime,proof_data=excluded.proof_data,uploaded_by=excluded.uploaded_by,uploaded_at=excluded.uploaded_at`)
+          .run(request.id, proofName, match[1], proofData, actor.id, now());
+        return send(res, 200, { proofUrl: `/api/accounts/permit-payer-proofs/${request.id}` });
+      }
+      if (path.startsWith('/api/accounts/permit-payer-proofs/') && method === 'GET') {
+        const requestId = path.slice('/api/accounts/permit-payer-proofs/'.length);
+        const row = db.prepare(`SELECT p.proof_name,p.proof_mime,p.proof_data,r.client_id,r.contact_person_id,r.requested_by
+          FROM permit_request_proofs p JOIN permit_payer_requests r ON r.id=p.request_id WHERE p.request_id=?`).get(requestId);
+        if (!row || (actor.role === 'customer' && safeUser(actor).clientId !== row.client_id) ||
+            (['contact_person', 'documentation_officer', 'declarant'].includes(actor.role) && actor.id !== row.contact_person_id && actor.id !== row.requested_by)) {
+          return send(res, 404, { error: 'Payment proof not found' });
+        }
+        res.writeHead(200, {
+          'Content-Type': row.proof_mime,
+          'Content-Disposition': `${row.proof_mime === 'application/pdf' || row.proof_mime.startsWith('image/') ? 'inline' : 'attachment'}; filename="${row.proof_name}"`,
+          'Content-Length': row.proof_data.length,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        return res.end(row.proof_data);
+      }
+      if (path === '/api/accounts/permit-completions' && method === 'GET') {
+        const completions = db.prepare('SELECT * FROM permit_completions ORDER BY completed_at DESC').all();
+        return send(res, 200, { completions: actor.role === 'customer'
+          ? completions.filter((item) => item.client_id === (safeUser(actor).clientId || ''))
+          : completions });
+      }
+      if (path === '/api/accounts/permit-completions' && method === 'POST') {
+        const body = await readBody(req);
+        if (!requireRole(actor, ['permits_clerk', 'administrator']) ||
+            typeof body.fileId !== 'string' || !body.fileId || typeof body.fileNumber !== 'string' || !body.fileNumber ||
+            typeof body.clientId !== 'string' || !body.clientId) return send(res, 400, { error: 'Invalid permit completion record' });
+        const pending = db.prepare(`SELECT COUNT(*) AS count FROM permit_payer_requests
+          WHERE file_number=? AND client_id=? AND status NOT IN ('PAYMENT_REFLECTED','PAID','PERMITS_COMPLETED')`)
+          .get(body.fileNumber, body.clientId).count;
+        if (pending > 0) return send(res, 409, { error: 'Every permit payment must be reflected before completing permits' });
+        const completedAt = now();
+        db.prepare(`INSERT INTO permit_completions (id,file_id,file_number,client_id,completed_by,completed_at)
+          VALUES (?,?,?,?,?,?) ON CONFLICT(file_number,client_id) DO UPDATE SET completed_by=excluded.completed_by,completed_at=excluded.completed_at`)
+          .run(randomUUID(), body.fileId, body.fileNumber, body.clientId, actor.id, completedAt);
+        return send(res, 200, { ok: true, completedAt });
       }
       if (path === '/api/accounts/client-charge-payments' && method === 'GET') {
         const isClientRole = ['customer', 'contact_person'].includes(actor.role);
